@@ -130,6 +130,8 @@ export const REPORT_JOB_FAILURE_STAGE_BY_CODE = {
   'no-prepared-by': 'report-model',
   'model-error': 'report-model',
   'render-error': 'document-render',
+  /** A health-check deck whose standard layout still clips or overflows content; never published. */
+  'deck-layout-overflow': 'document-render',
   'docx-invalid': 'document-render',
   'artifact-too-large': 'document-render',
   'artifact-conflict': 'artifact-persist',
