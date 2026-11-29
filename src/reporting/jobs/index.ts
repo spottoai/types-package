@@ -8,6 +8,7 @@ export * from './reportJobIdentity';
 export * from './reportJobMessages';
 export * from './reportJobStatus';
 export * from './reportJobRow';
+export * from './reportJobAiUsage';
 export * from './reportJobNotifications';
 export * from './reportJobApi';
 export * from './reportJobPrerequisites';

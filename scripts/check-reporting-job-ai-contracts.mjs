@@ -87,6 +87,62 @@ for (const [label, { jobs, scheduler }] of Object.entries(builds)) {
   assert.equal((await jobs.parseReportJobRowV1({ ...standardRow, aiOutcome: 'enhanced' })).ok, false, `${label}: standard row carries an AI outcome`);
   assert.equal((await jobs.parseReportJobRowV1({ ...enhancedRow, aiOutcome: 'enhanced' })).ok, false, `${label}: ungenerated row carries an AI outcome`);
 
+  // AI usage: accumulated per attempt, stage counts sum to the totals, only on AI rows, bounded and append-only.
+  const t0 = '2026-11-28T00:05:00.000Z';
+  const first = jobs.addReportJobAiUsageV1(null, [
+    { stage: 'research', model: 'gpt-5.5', inputTokens: 1200, outputTokens: 300 },
+    { stage: 'specialist', model: 'gpt-5.5', inputTokens: 4000, outputTokens: 900 },
+    { stage: 'specialist', model: 'gpt-5.5', inputTokens: 3500, outputTokens: 800 },
+    { stage: 'Bad Stage!', model: 'not a model name', inputTokens: 10, outputTokens: 5 },
+  ], t0);
+  assert.deepEqual(
+    { calls: first.calls, inputTokens: first.inputTokens, outputTokens: first.outputTokens, totalTokens: first.totalTokens, attempts: first.attempts, models: first.models },
+    { calls: 4, inputTokens: 8710, outputTokens: 2005, totalTokens: 10715, attempts: 1, models: ['gpt-5.5'] },
+    `${label}: first attempt summary`,
+  );
+  assert.deepEqual(first.byStage.specialist, { calls: 2, inputTokens: 7500, outputTokens: 1700 }, `${label}: stage counts`);
+  assert.deepEqual(first.byStage.other, { calls: 1, inputTokens: 10, outputTokens: 5 }, `${label}: invalid stage folded into other`);
+  assert.equal(jobs.addReportJobAiUsageV1(first, [], t0), first, `${label}: an attempt with no calls changes nothing`);
+  const second = jobs.addReportJobAiUsageV1(first, [{ stage: 'story', model: 'gpt-5.5-mini', inputTokens: 100, outputTokens: 50 }], t0);
+  assert.equal(second.attempts, 2);
+  assert.equal(second.totalTokens, first.totalTokens + 150);
+  assert.deepEqual(second.models, ['gpt-5.5', 'gpt-5.5-mini']);
+  const usageJson = jobs.serializeReportJobAiUsageV1(second);
+  assert.deepEqual(jobs.parseReportJobAiUsageV1(usageJson), second, `${label}: usage round-trips`);
+  for (const [name, bad] of [
+    ['totals that do not match the stages', { ...second, calls: second.calls + 1 }],
+    ['totalTokens mismatch', { ...second, totalTokens: 1 }],
+    ['unknown key', { ...second, costUsd: 1 }],
+    ['negative count', { ...second, byStage: { ...second.byStage, story: { calls: 1, inputTokens: -1, outputTokens: 0 } } }],
+    ['bad stage name', { ...second, byStage: { 'Story Stage': second.byStage.story } }],
+    ['schema version', { ...second, schemaVersion: 2 }],
+  ])
+    assert.equal(jobs.parseReportJobAiUsageV1(JSON.stringify(bad)), null, `${label}: accepted ${name}`);
+  assert.equal(jobs.parseReportJobAiUsageV1('x'.repeat(jobs.REPORT_JOB_AI_USAGE_MAX_BYTES + 1)), null, `${label}: oversized usage`);
+  // A failed attempt still records what it spent; a standard (non-AI) row cannot carry usage.
+  assert.equal((await jobs.parseReportJobRowV1({ ...enhancedRow, aiUsageJson: usageJson })).ok, true, `${label}: AI row with usage`);
+  assert.equal((await jobs.parseReportJobRowV1({ ...standardRow, aiUsageJson: usageJson })).ok, false, `${label}: standard row carries AI usage`);
+  assert.equal((await jobs.parseReportJobRowV1({ ...enhancedRow, aiUsageJson: '{"schemaVersion":1}' })).ok, false, `${label}: malformed usage`);
+  // Workers may add usage but never reduce or remove it.
+  const update = (before, after) =>
+    jobs.validateReportJobUpdateV1(before, after, { writer: 'worker', workerId: 'worker-1', expectedEtag: 'e1', actualEtag: 'e1', nowUtc: t0 });
+  const leased = {
+    ...enhancedRow,
+    status: 'running',
+    attemptCount: 1,
+    leaseOwner: 'worker-1',
+    leaseExpiresAtUtc: '2026-11-28T00:10:00.000Z',
+    startedAtUtc: '2026-11-28T00:01:00.000Z',
+    lastAttemptAtUtc: '2026-11-28T00:01:00.000Z',
+  };
+  const withUsage = { ...leased, aiUsageJson: jobs.serializeReportJobAiUsageV1(first) };
+  const recorded = await update(leased, withUsage);
+  assert.equal(recorded.ok, true, `${label}: worker records usage ${JSON.stringify(recorded.errors ?? [])}`);
+  assert.equal((await update(withUsage, { ...withUsage, aiUsageJson: usageJson })).ok, true, `${label}: worker adds usage`);
+  assert.equal((await update({ ...withUsage, aiUsageJson: usageJson }, withUsage)).ok, false, `${label}: worker reduces usage`);
+  const { aiUsageJson: _drop, ...withoutUsage } = withUsage;
+  assert.equal((await update(withUsage, withoutUsage)).ok, false, `${label}: worker removes usage`);
+
   // Create requests: clients send `ai`, never a frozen `report.ai`.
   const create = (extra = {}) => ({ schemaVersion: 1, report: healthCheck(), ...extra });
   assert.equal(jobs.parseReportJobCreateRequestV1(create({ ai: { briefing: 'Focus', research: false } })).ok, true, `${label}: create with ai`);

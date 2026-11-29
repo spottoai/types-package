@@ -1,5 +1,6 @@
 import { isBoundedPlainText, isIsoUtcTimestamp } from '../shared/reportingIds';
 import { parseReportJobNotificationDestinationCountsV1 } from './reportJobNotifications';
+import { parseReportJobAiUsageV1 } from './reportJobAiUsage';
 import { parseReportJobRowV1, REPORT_JOB_NOTIFICATION_FIELDS, REPORT_JOB_WORKER_FIELDS, type ReportJobRowV1 } from './reportJobRow';
 import { canTransitionReportJobStatus, isTerminalReportJobStatus } from './reportJobStatus';
 
@@ -78,6 +79,13 @@ export const validateReportJobUpdateV1 = async (
     for (const key of pinnedFields) if (before[key] !== undefined && before[key] !== after[key]) return reject(`update: pinned field ${key}`);
     if (after.attemptCount < before.attemptCount || (after.notificationAttemptCount ?? 0) < (before.notificationAttemptCount ?? 0))
       return reject('update: attempt regression');
+    // AI usage only accumulates: once recorded it is never removed or reduced.
+    if (before.aiUsageJson !== undefined) {
+      const was = parseReportJobAiUsageV1(before.aiUsageJson);
+      const next = after.aiUsageJson === undefined ? null : parseReportJobAiUsageV1(after.aiUsageJson);
+      if (!was || !next || next.calls < was.calls || next.inputTokens < was.inputTokens || next.outputTokens < was.outputTokens)
+        return reject('update: AI usage regression');
+    }
 
     if (context.writer === 'producer') {
       if (before.status !== 'accepted' || before.attemptCount !== 0 || before.leaseOwner !== undefined || after.status !== 'failed')
