@@ -13,7 +13,7 @@
  * Job requests send `ReportJobAiRequestV1`; the API resolves it into the frozen `ReportJobAiAssistantV1`.
  */
 import { isPlainRecord, hasExactlyKeys } from '../shared/reportingIds';
-import { REPORT_JOB_AI_BRIEFING_MAX_CHARS, REPORT_JOB_AI_REPORT_TYPES } from './reportJobSpec';
+import { isReportJobAiStoryline, REPORT_JOB_AI_BRIEFING_MAX_CHARS, REPORT_JOB_AI_REPORT_TYPES, type ReportJobAiStoryline } from './reportJobSpec';
 
 export type ReportAiReportType = (typeof REPORT_JOB_AI_REPORT_TYPES)[number];
 
@@ -63,7 +63,8 @@ export interface ReportAiSavedBriefingWriteV1 {
 /**
  * The AI choice a client sends with a job request. The API resolves the briefing text (a saved briefing's current
  * text, else the run text, else the effective MSP default, else none) and the research flag (off when the company
- * does not allow research), then stores the frozen `ReportJobAiAssistantV1` in the job's request.
+ * does not allow research), copies the storyline unchanged, then stores the frozen `ReportJobAiAssistantV1` in the
+ * job's request.
  */
 export interface ReportJobAiRequestV1 {
   /** Run focus typed by the requester. */
@@ -72,6 +73,8 @@ export interface ReportJobAiRequestV1 {
   savedBriefingId?: string;
   /** Requester's research choice; defaults to the company setting. */
   research?: boolean;
+  /** Story arc to follow, only for REPORT_JOB_AI_STORYLINE_REPORT_TYPES. Omit to let Spotto choose from the evidence. */
+  storyline?: ReportJobAiStoryline;
 }
 
 const isText = (value: unknown, max: number): value is string =>
@@ -89,8 +92,9 @@ export const isReportAiSavedBriefingWriteV1 = (value: unknown): value is ReportA
 
 export const isReportJobAiRequestV1 = (value: unknown): value is ReportJobAiRequestV1 =>
   isPlainRecord(value) &&
-  hasExactlyKeys(value, [], ['briefing', 'savedBriefingId', 'research']) &&
+  hasExactlyKeys(value, [], ['briefing', 'savedBriefingId', 'research', 'storyline']) &&
   (value.briefing === undefined || isText(value.briefing, REPORT_JOB_AI_BRIEFING_MAX_CHARS)) &&
   (value.savedBriefingId === undefined || (typeof value.savedBriefingId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value.savedBriefingId))) &&
   (value.research === undefined || typeof value.research === 'boolean') &&
+  (value.storyline === undefined || isReportJobAiStoryline(value.storyline)) &&
   !(value.briefing !== undefined && value.savedBriefingId !== undefined);

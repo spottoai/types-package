@@ -61,7 +61,20 @@ for (const [label, { jobs, scheduler }] of Object.entries(builds)) {
     `${label}: saved briefing`,
   );
 
+  // Storyline: health check only, optional, and absent leaves the request identity unchanged.
+  const led = jobs.parseReportJobSpecV1(healthCheck({ ai: { storyline: 'risk', ...ai } }));
+  assert.equal(led.ok, true, `${label}: storyline rejected`);
+  assert.equal(led.value.ai.storyline, 'risk');
+  assert.equal(jobs.serializeReportJobSpecV1(led.value), `${withAi.slice(0, -2)},"storyline":"risk"}}`, `${label}: storyline is canonical and last`);
+  assert.deepEqual([...jobs.REPORT_JOB_AI_STORYLINES], ['cost', 'risk', 'deadline', 'well-run']);
+  for (const storyline of jobs.REPORT_JOB_AI_STORYLINES)
+    assert.equal(jobs.parseReportJobCreateRequestV1({ schemaVersion: 1, report: healthCheck(), ai: { storyline } }).value?.ai.storyline, storyline, `${label}: create with ${storyline}`);
+  assert.equal(jobs.parseReportJobCreateRequestV1({ schemaVersion: 1, report: healthCheck(), ai: { storyline: 'auto' } }).ok, false, `${label}: unknown request storyline`);
+  assert.equal(jobs.parseReportJobCreateRequestV1({ schemaVersion: 1, report: sdm(), ai: { storyline: 'cost' } }).ok, false, `${label}: storyline on an sdm request`);
+
   const rejected = [
+    ['unknown storyline', healthCheck({ ai: { briefingSource: 'spotto-default', research: false, storyline: 'auto' } })],
+    ['storyline on sdm', sdm({ ai: { briefingSource: 'spotto-default', research: false, storyline: 'cost' } })],
     ['architecture-assessment does not take AI', { ...healthCheck(), reportType: 'report-pack', configuration: { reportIds: ['security'], scopeCurrencyCode: 'NZD' }, ai: { briefingSource: 'spotto-default', research: false } }],
     ['default with text', healthCheck({ ai: { briefingSource: 'spotto-default', briefing: 'x', research: false } })],
     ['run without text', healthCheck({ ai: { briefingSource: 'run', research: false } })],

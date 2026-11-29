@@ -90,6 +90,19 @@ export const REPORT_JOB_AI_BRIEFING_SOURCES = ['run', 'saved', 'msp-default', 's
 export type ReportJobAiBriefingSource = (typeof REPORT_JOB_AI_BRIEFING_SOURCES)[number];
 /** Report types that accept the AI Assistant block. */
 export const REPORT_JOB_AI_REPORT_TYPES = ['sdm', 'health-check'] as const;
+/**
+ * Story arcs a presentation can follow: led by savings, by risk, by dated deadlines, or by an estate that is already
+ * well run. A job with no storyline lets Spotto choose one from the evidence.
+ */
+export const REPORT_JOB_AI_STORYLINES = ['cost', 'risk', 'deadline', 'well-run'] as const;
+export type ReportJobAiStoryline = (typeof REPORT_JOB_AI_STORYLINES)[number];
+/** Report types whose AI Assistant block accepts a storyline. */
+export const REPORT_JOB_AI_STORYLINE_REPORT_TYPES = ['health-check'] as const;
+
+export const isReportJobAiStoryline = (value: unknown): value is ReportJobAiStoryline =>
+  typeof value === 'string' && (REPORT_JOB_AI_STORYLINES as readonly string[]).includes(value);
+export const isReportJobAiStorylineReportType = (value: unknown): boolean =>
+  typeof value === 'string' && (REPORT_JOB_AI_STORYLINE_REPORT_TYPES as readonly string[]).includes(value);
 
 /**
  * AI Assistant enhancement for one run (core/specs/reporting/generation/background-report-generation/
@@ -105,6 +118,8 @@ export interface ReportJobAiAssistantV1 {
   savedBriefingId?: string;
   /** Run the web research stage (public names and websites only). */
   research: boolean;
+  /** Requester's storyline, only for REPORT_JOB_AI_STORYLINE_REPORT_TYPES. Absent = Spotto chooses from the evidence. */
+  storyline?: ReportJobAiStoryline;
 }
 
 export interface SdmReportJobSpecV1 {
@@ -357,12 +372,12 @@ const isBriefingText = (value: unknown): value is string =>
   // eslint-disable-next-line no-control-regex
   !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
 
-const parseAiAssistant = (value: unknown, errors: string[]): ReportJobAiAssistantV1 | undefined => {
-  if (!isPlainRecord(value) || !hasExactlyKeys(value, ['briefingSource', 'research'], ['briefing', 'savedBriefingId'])) {
-    errors.push('ai: needs briefingSource and research, and optionally briefing and savedBriefingId');
+const parseAiAssistant = (value: unknown, errors: string[], reportType: ReportJobReportType): ReportJobAiAssistantV1 | undefined => {
+  if (!isPlainRecord(value) || !hasExactlyKeys(value, ['briefingSource', 'research'], ['briefing', 'savedBriefingId', 'storyline'])) {
+    errors.push('ai: needs briefingSource and research, and optionally briefing, savedBriefingId and storyline');
     return undefined;
   }
-  const { briefing, briefingSource, savedBriefingId, research } = value;
+  const { briefing, briefingSource, savedBriefingId, research, storyline } = value;
   const errorCount = errors.length;
   if (typeof briefingSource !== 'string' || !(REPORT_JOB_AI_BRIEFING_SOURCES as readonly string[]).includes(briefingSource))
     errors.push(`ai.briefingSource: must be ${REPORT_JOB_AI_BRIEFING_SOURCES.join(', ')}`);
@@ -377,12 +392,16 @@ const parseAiAssistant = (value: unknown, errors: string[]): ReportJobAiAssistan
   )
     errors.push('ai.savedBriefingId: only for a saved briefing, 1..64 letters, digits, - or _');
   if (briefingSource === 'saved' && savedBriefingId === undefined) errors.push('ai.savedBriefingId: required for a saved briefing');
+  if (storyline !== undefined && !isReportJobAiStorylineReportType(reportType))
+    errors.push(`ai.storyline: only ${REPORT_JOB_AI_STORYLINE_REPORT_TYPES.join(' and ')} reports accept a storyline`);
+  else if (storyline !== undefined && !isReportJobAiStoryline(storyline)) errors.push(`ai.storyline: must be ${REPORT_JOB_AI_STORYLINES.join(', ')}`);
   if (errors.length > errorCount) return undefined;
   return {
     ...(briefing === undefined ? {} : { briefing: briefing as string }),
     briefingSource: briefingSource as ReportJobAiBriefingSource,
     ...(savedBriefingId === undefined ? {} : { savedBriefingId: savedBriefingId as string }),
     research: research as boolean,
+    ...(storyline === undefined ? {} : { storyline: storyline as ReportJobAiStoryline }),
   };
 };
 
@@ -414,7 +433,7 @@ const parseSpecUnsafe = (input: unknown): ReportJobSpecParseResult => {
     if (value.reportType !== 'sdm' && value.reportType !== 'health-check')
       return { ok: false, errors: [`ai: only ${REPORT_JOB_AI_REPORT_TYPES.join(' and ')} reports accept the AI Assistant`] };
     const errors: string[] = [];
-    const ai = parseAiAssistant(input.ai, errors);
+    const ai = parseAiAssistant(input.ai, errors, value.reportType);
     if (!ai) return { ok: false, errors };
     value = { ...value, ai };
   }
@@ -503,6 +522,8 @@ const canonicalSpecObject = (spec: ReportJobSpecV1): unknown => {
       briefingSource: ai.briefingSource,
       ...(ai.savedBriefingId === undefined ? {} : { savedBriefingId: ai.savedBriefingId }),
       research: ai.research,
+      // Last, and only when chosen, so a job with no storyline keeps the identity it had before storylines existed.
+      ...(ai.storyline === undefined ? {} : { storyline: ai.storyline }),
     },
   };
 };

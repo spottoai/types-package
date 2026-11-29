@@ -13,7 +13,15 @@ import { isReportFileName } from '../shared/reportingPaths';
 import { isReportJobFileNameForType } from './reportPack';
 import { isReportJobId, parseReportJobId } from './reportJobIdentity';
 import { isReportAiReportType, isReportJobAiRequestV1, type ReportJobAiRequestV1 } from './reportAiAssistant';
-import { REPORT_JOB_AI_BRIEFING_SOURCES, REPORT_JOB_AI_REPORT_TYPES, type ReportJobAiBriefingSource } from './reportJobSpec';
+import {
+  isReportJobAiStoryline,
+  isReportJobAiStorylineReportType,
+  REPORT_JOB_AI_BRIEFING_SOURCES,
+  REPORT_JOB_AI_REPORT_TYPES,
+  REPORT_JOB_AI_STORYLINE_REPORT_TYPES,
+  type ReportJobAiBriefingSource,
+  type ReportJobAiStoryline,
+} from './reportJobSpec';
 import {
   isReportJobNotificationDestinationCountsV1,
   parseReportJobNotificationDestinationCountsV1,
@@ -72,6 +80,8 @@ export const parseReportJobCreateRequestV1 = (value: unknown): { ok: true; value
     if (value.ai !== undefined && !isReportAiReportType(report.value.reportType))
       return { ok: false, errors: [`ai: only ${REPORT_JOB_AI_REPORT_TYPES.join(' and ')} reports accept the AI Assistant`] };
     const ai = value.ai as ReportJobAiRequestV1 | undefined;
+    if (ai?.storyline !== undefined && !isReportJobAiStorylineReportType(report.value.reportType))
+      return { ok: false, errors: [`ai.storyline: only ${REPORT_JOB_AI_STORYLINE_REPORT_TYPES.join(' and ')} reports accept a storyline`] };
     return {
       ok: true,
       value: {
@@ -85,6 +95,7 @@ export const parseReportJobCreateRequestV1 = (value: unknown): { ok: true; value
                 ...(ai.briefing === undefined ? {} : { briefing: ai.briefing }),
                 ...(ai.savedBriefingId === undefined ? {} : { savedBriefingId: ai.savedBriefingId }),
                 ...(ai.research === undefined ? {} : { research: ai.research }),
+                ...(ai.storyline === undefined ? {} : { storyline: ai.storyline }),
               },
             }),
       },
@@ -207,15 +218,18 @@ export interface ReportJobAiProjectionV1 {
   briefingSource: ReportJobAiBriefingSource;
   research: boolean;
   outcome?: ReportJobAiOutcome;
+  /** The requester's storyline; absent when Spotto chose. */
+  storyline?: ReportJobAiStoryline;
 }
 
 const isReportJobAiProjectionV1 = (value: unknown): value is ReportJobAiProjectionV1 =>
   isPlainRecord(value) &&
-  hasExactlyKeys(value, ['briefingSource', 'research'], ['outcome']) &&
+  hasExactlyKeys(value, ['briefingSource', 'research'], ['outcome', 'storyline']) &&
   typeof value.briefingSource === 'string' &&
   (REPORT_JOB_AI_BRIEFING_SOURCES as readonly string[]).includes(value.briefingSource) &&
   typeof value.research === 'boolean' &&
-  (value.outcome === undefined || isReportJobAiOutcome(value.outcome));
+  (value.outcome === undefined || isReportJobAiOutcome(value.outcome)) &&
+  (value.storyline === undefined || isReportJobAiStoryline(value.storyline));
 
 const projectionRequired = [
   'schemaVersion',
@@ -367,6 +381,7 @@ export const buildReportJobProjectionV1 = async (entity: unknown): Promise<Repor
       briefingSource: ai.briefingSource,
       research: ai.research,
       ...(row.aiOutcome === undefined ? {} : { outcome: row.aiOutcome }),
+      ...(ai.storyline === undefined ? {} : { storyline: ai.storyline }),
     };
   if (row.notificationDestinationCounts !== undefined)
     projection.notificationDestinationCounts = parseReportJobNotificationDestinationCountsV1(row.notificationDestinationCounts) ?? undefined;
