@@ -543,6 +543,9 @@ try {
     join(consumerRoot, 'microsoft365-license-context.consumer.ts')
   );
   await copyFile(join(packageRoot, 'tests/fixtures/company-context.consumer.ts.fixture'), join(consumerRoot, 'company-context.consumer.ts'));
+  for (const extension of ['ts', 'cts'])
+    await copyFile(join(packageRoot, 'tests/fixtures/recommendation-investigation.consumer.ts.fixture'), join(consumerRoot, `recommendation-investigation.consumer.${extension}`));
+  await copyFile(join(packageRoot, 'scripts/check-recommendation-investigation-contracts.mjs'), join(consumerRoot, 'recommendation-investigation.check.mjs'));
   await copyFile(join(packageRoot, 'tests/fixtures/promotion-templates.consumer.ts.fixture'), join(consumerRoot, 'promotion-templates.consumer.ts'));
   await copyFile(join(packageRoot, 'tests/fixtures/promotion-templates.consumer.ts.fixture'), join(consumerRoot, 'promotion-templates.consumer.cts'));
   await copyFile(
@@ -629,6 +632,8 @@ try {
       'resource-artifact-usage.consumer.ts',
       'activity-analysis.consumer.ts',
       'company-context.consumer.ts',
+      'recommendation-investigation.consumer.ts',
+      'recommendation-investigation.consumer.cts',
       'promotion-templates.consumer.ts',
       'promotion-templates.consumer.cts',
     ],
@@ -678,6 +683,7 @@ try {
     consumerRoot
   );
   run(process.execPath, ['aws-environment.check.mjs'], consumerRoot);
+  run(process.execPath, ['--test', 'recommendation-investigation.check.mjs'], consumerRoot);
   run(process.execPath, ['environment-provider.check.mjs'], consumerRoot);
   // The narrow public governance contract must work in both module formats and legacy TS resolution.
   run(

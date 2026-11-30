@@ -118,6 +118,18 @@ See [company context](specs/ai-chat/company-context/company-context-types-packag
 [company memory](specs/ai-chat/company-memory/company-memory-types-package.md) and
 [note revisions](specs/companies/company-notes/company-notes-types-package.md).
 
+`@spottoai/types-package/recommendation-investigation` exports versioned start,
+execution, discovery-evidence, stored-result and reader projection contracts. The
+API and worker enforce configured pilot limits and establish current ownership
+and access independently of shape validation. Health-check admission opts into
+exact result selection once the API can authorize it and the report worker can
+consume it. [Core feature](../core/specs/recommendations/prioritization/recommendation-investigation/recommendation-investigation.md)
+
+The [estate ontology](src/company/estateOntology.ts) exports the Azure pilot's
+versioned workload definitions and caller-authorized membership results. Space
+contracts optionally select a workload by Company Memory Area ID. Resolved
+membership carries the exact workload, selector and inventory revisions used.
+
 Shared billing analysis business payloads validate recorded AWS ARN structure
 without a service catalogue. Region and account fields may be empty; any explicit
 account ID must match the billing account. The public root helper

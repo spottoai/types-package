@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "companyId": "comp-example-monitor",
+  "scope": {
+    "providerName": "azure",
+    "providerScopeId": "11111111-1111-4111-8111-111111111111"
+  },
+  "artifactGeneration": {
+    "runId": "report-scan-one",
+    "generatedAt": "2026-12-01T12:00:00.000Z"
+  },
+  "window": {
+    "fromInclusive": "2026-11-01T12:00:00.000Z",
+    "throughExclusive": "2026-12-01T12:00:00.000Z"
+  },
+  "report": {
+    "baselineVersion": "azure-monitoring-v1",
+    "sources": [
+      {
+        "source": "inventory",
+        "coverage": { "state": "complete", "observedAtUtc": "2026-12-01T11:57:00.000Z", "generationId": "inventory-one" }
+      },
+      {
+        "source": "metric-rules",
+        "coverage": { "state": "complete", "observedAtUtc": "2026-12-01T11:58:00.000Z", "generationId": "rules-one" }
+      },
+      { "source": "log-search-rules", "coverage": { "state": "not-collected" } },
+      { "source": "action-groups", "coverage": { "state": "permission-denied" } },
+      { "source": "pricing", "coverage": { "state": "complete", "observedAtUtc": "2026-12-01T11:59:00.000Z", "generationId": "prices-one" } }
+    ],
+    "ruleInventory": [
+      { "family": "metric-rules", "inventoryCount": 1, "definitions": { "enabled": 1, "disabled": 0, "stateUnknown": 0 } },
+      { "family": "log-search-rules", "inventoryCount": 4 }
+    ],
+    "criticalConditions": {
+      "assessedCritical": 1,
+      "configuredMatches": 1,
+      "verifiedGaps": 0,
+      "unverified": 0,
+      "configuredRoutes": 0,
+      "verifiedRouteGaps": 0,
+      "deliveryVerified": 0,
+      "deliveryTested": 0,
+      "unknownCriticality": 0
+    },
+    "findings": {
+      "totalCount": 1,
+      "omittedCount": 0,
+      "rows": [
+        {
+          "id": "checkout-throttling",
+          "conditionId": "cosmos-throttling",
+          "title": "Cosmos DB throttling alert configured",
+          "target": { "kind": "workload", "id": "checkout", "label": "Checkout" },
+          "criticality": "critical",
+          "environment": { "value": "production", "source": "approved-tag" },
+          "rule": { "state": "configured-match", "ruleId": "rule-one" },
+          "telemetry": { "path": "not-required", "flow": { "state": "unverified" } },
+          "routing": { "state": "referenced", "suppression": "unknown", "delivery": { "state": "unverified" } },
+          "evidence": [{ "source": "metric-rules", "evidenceId": "rule-one" }]
+        }
+      ]
+    },
+    "actions": {
+      "totalCount": 1,
+      "omittedCount": 0,
+      "rows": [
+        {
+          "id": "checkout-route-review",
+          "findingId": "checkout-throttling",
+          "target": { "kind": "workload", "id": "checkout", "label": "Checkout" },
+          "kind": "verify",
+          "priority": 2,
+          "title": "Verify the alert destination",
+          "reason": "The referenced action group could not be read.",
+          "suggestedOwner": "Service desk",
+          "verification": "Confirm the receiving team and obtain a test receipt.",
+          "evidence": [{ "source": "metric-rules", "evidenceId": "rule-one" }]
+        }
+      ]
+    },
+    "activity": { "state": "disabled" },
+    "costs": {
+      "totalCount": 2,
+      "omittedCount": 0,
+      "rows": [
+        {
+          "id": "availability-test-scenario",
+          "component": "availability-tests",
+          "window": {
+            "fromInclusive": "2026-12-01T00:00:00.000Z",
+            "throughExclusive": "2026-12-31T00:00:00.000Z"
+          },
+          "kind": "scenario-cost",
+          "status": "available",
+          "basis": "billed",
+          "currencyCode": "AUD",
+          "minorUnitScale": 2,
+          "evidence": [{ "source": "pricing", "evidenceId": "test-execution-rate" }],
+          "provenance": "retail-derived",
+          "aggregation": "standalone",
+          "minimumAmountMinor": 4298,
+          "maximumAmountMinor": 4298,
+          "region": "australiaeast",
+          "rates": [
+            {
+              "meterId": "test-execution",
+              "unit": "scheduled execution",
+              "minimumQuantity": 43200,
+              "maximumQuantity": 43200,
+              "unitRate": "0.000995",
+              "rateAsOfUtc": "2026-12-01T00:00:00.000Z"
+            }
+          ],
+          "assumptions": "Five test locations with a five-minute interval."
+        },
+        {
+          "id": "log-ingestion",
+          "component": "ingestion",
+          "window": {
+            "fromInclusive": "2026-12-01T00:00:00.000Z",
+            "throughExclusive": "2026-12-31T00:00:00.000Z"
+          },
+          "kind": "scenario-cost",
+          "status": "unavailable",
+          "reason": "missing-quantity"
+        }
+      ]
+    }
+  }
+}

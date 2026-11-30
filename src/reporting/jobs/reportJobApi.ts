@@ -64,7 +64,15 @@ export interface ReportJobCreateRequestV1 {
   ai?: ReportJobAiRequestV1;
 }
 
-export const parseReportJobCreateRequestV1 = (value: unknown): { ok: true; value: ReportJobCreateRequestV1 } | { ok: false; errors: string[] } => {
+export interface ReportJobCreateRequestOptions {
+  /** Enable when admission resolves and authorizes the exact result and the consuming worker supports it. */
+  allowInvestigationSelection?: boolean;
+}
+
+export const parseReportJobCreateRequestV1 = (
+  value: unknown,
+  options?: ReportJobCreateRequestOptions
+): { ok: true; value: ReportJobCreateRequestV1 } | { ok: false; errors: string[] } => {
   try {
     if (
       !isPlainRecord(value) ||
@@ -82,6 +90,8 @@ export const parseReportJobCreateRequestV1 = (value: unknown): { ok: true; value
     const ai = value.ai as ReportJobAiRequestV1 | undefined;
     if (ai?.storyline !== undefined && !isReportJobAiStorylineReportType(report.value.reportType))
       return { ok: false, errors: [`ai.storyline: only ${REPORT_JOB_AI_STORYLINE_REPORT_TYPES.join(' and ')} reports accept a storyline`] };
+    if (ai?.investigation !== undefined && (!options?.allowInvestigationSelection || report.value.reportType !== 'health-check'))
+      return { ok: false, errors: ['ai.investigation: investigation selection is unavailable for this request'] };
     return {
       ok: true,
       value: {
@@ -96,6 +106,9 @@ export const parseReportJobCreateRequestV1 = (value: unknown): { ok: true; value
                 ...(ai.savedBriefingId === undefined ? {} : { savedBriefingId: ai.savedBriefingId }),
                 ...(ai.research === undefined ? {} : { research: ai.research }),
                 ...(ai.storyline === undefined ? {} : { storyline: ai.storyline }),
+                ...(ai.investigation === undefined
+                  ? {}
+                  : { investigation: { runId: ai.investigation.runId, resultRevision: ai.investigation.resultRevision } }),
               },
             }),
       },
@@ -105,11 +118,15 @@ export const parseReportJobCreateRequestV1 = (value: unknown): { ok: true; value
   }
 };
 
-export const isReportJobCreateRequestV1 = (value: unknown): value is ReportJobCreateRequestV1 => parseReportJobCreateRequestV1(value).ok;
+export const isReportJobCreateRequestV1 = (value: unknown, options?: ReportJobCreateRequestOptions): value is ReportJobCreateRequestV1 =>
+  parseReportJobCreateRequestV1(value, options).ok;
 
 /** Caller/company binding and atomic reservation are repository responsibilities, not part of this hash. */
-export const buildReportJobAdmissionFingerprintV1 = async (request: ReportJobCreateRequestV1): Promise<string> => {
-  const parsed = parseReportJobCreateRequestV1(request);
+export const buildReportJobAdmissionFingerprintV1 = async (
+  request: ReportJobCreateRequestV1,
+  options?: ReportJobCreateRequestOptions
+): Promise<string> => {
+  const parsed = parseReportJobCreateRequestV1(request, options);
   if (!parsed.ok) throw new Error('Invalid report job create request.');
   const identity: unknown[] = [serializeReportJobSpecV1(parsed.value.report), parsed.value.notificationPolicyId ?? null];
   // Requests without AI keep their historical fingerprint.

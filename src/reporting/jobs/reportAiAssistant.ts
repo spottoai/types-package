@@ -12,6 +12,7 @@
  *
  * Job requests send `ReportJobAiRequestV1`; the API resolves it into the frozen `ReportJobAiAssistantV1`.
  */
+import { isRecommendationInvestigationResultRefV1, type RecommendationInvestigationResultRefV1 } from '../../recommendation-investigation';
 import { isPlainRecord, hasExactlyKeys } from '../shared/reportingIds';
 import { isReportJobAiStoryline, REPORT_JOB_AI_BRIEFING_MAX_CHARS, REPORT_JOB_AI_REPORT_TYPES, type ReportJobAiStoryline } from './reportJobSpec';
 
@@ -75,6 +76,8 @@ export interface ReportJobAiRequestV1 {
   research?: boolean;
   /** Story arc to follow, only for REPORT_JOB_AI_STORYLINE_REPORT_TYPES. Omit to let Spotto choose from the evidence. */
   storyline?: ReportJobAiStoryline;
+  /** Optional exact result requested for a health check. The API authorizes it before use. */
+  investigation?: RecommendationInvestigationResultRefV1;
 }
 
 const isText = (value: unknown, max: number): value is string =>
@@ -92,9 +95,10 @@ export const isReportAiSavedBriefingWriteV1 = (value: unknown): value is ReportA
 
 export const isReportJobAiRequestV1 = (value: unknown): value is ReportJobAiRequestV1 =>
   isPlainRecord(value) &&
-  hasExactlyKeys(value, [], ['briefing', 'savedBriefingId', 'research', 'storyline']) &&
+  hasExactlyKeys(value, [], ['briefing', 'savedBriefingId', 'research', 'storyline', 'investigation']) &&
   (value.briefing === undefined || isText(value.briefing, REPORT_JOB_AI_BRIEFING_MAX_CHARS)) &&
   (value.savedBriefingId === undefined || (typeof value.savedBriefingId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value.savedBriefingId))) &&
   (value.research === undefined || typeof value.research === 'boolean') &&
   (value.storyline === undefined || isReportJobAiStoryline(value.storyline)) &&
+  (value.investigation === undefined || isRecommendationInvestigationResultRefV1(value.investigation)) &&
   !(value.briefing !== undefined && value.savedBriefingId !== undefined);

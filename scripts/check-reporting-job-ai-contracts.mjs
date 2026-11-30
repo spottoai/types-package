@@ -72,6 +72,21 @@ for (const [label, { jobs, scheduler }] of Object.entries(builds)) {
   assert.equal(jobs.parseReportJobCreateRequestV1({ schemaVersion: 1, report: healthCheck(), ai: { storyline: 'auto' } }).ok, false, `${label}: unknown request storyline`);
   assert.equal(jobs.parseReportJobCreateRequestV1({ schemaVersion: 1, report: sdm(), ai: { storyline: 'cost' } }).ok, false, `${label}: storyline on an sdm request`);
 
+  const investigation = { resultRevision: 'revision-01', runId: 'run-01' };
+  const selected = { schemaVersion: 1, report: healthCheck(), ai: { investigation } };
+  const investigationEnabled = { allowInvestigationSelection: true };
+  assert.equal(jobs.parseReportJobCreateRequestV1(selected).ok, false, `${label}: existing admission rejects an unsupported investigation selection`);
+  assert.equal(jobs.parseReportJobCreateRequestV1(selected, investigationEnabled).ok, true, `${label}: investigation selected for health check`);
+  assert.equal(jobs.parseReportJobCreateRequestV1({ ...selected, report: sdm() }, investigationEnabled).ok, false, `${label}: investigation selected for SDM`);
+  assert.equal(jobs.parseReportJobCreateRequestV1({ ...selected, ai: { investigation: { runId: 'run-01' } } }, investigationEnabled).ok, false, `${label}: missing result revision`);
+  assert.equal(jobs.parseReportJobSpecV1(sdm({ ai: { ...ai, investigation } })).ok, false, `${label}: investigation persisted on SDM`);
+  const bound = jobs.serializeReportJobSpecV1(healthCheck({ ai: { ...ai, investigation } }));
+  assert.equal(bound, `${withAi.slice(0, -2)},"investigation":{"runId":"run-01","resultRevision":"revision-01"}}}`);
+  assert.deepEqual(jobs.parseReportJobRequestJson(bound).value.ai.investigation, investigation);
+  const fingerprint = await jobs.buildReportJobAdmissionFingerprintV1(selected, investigationEnabled);
+  assert.equal(fingerprint, await jobs.buildReportJobAdmissionFingerprintV1({ ...selected, ai: { investigation: { runId: 'run-01', resultRevision: 'revision-01' } } }, investigationEnabled));
+  assert.notEqual(fingerprint, await jobs.buildReportJobAdmissionFingerprintV1({ ...selected, ai: { investigation: { ...investigation, resultRevision: 'revision-02' } } }, investigationEnabled));
+
   const rejected = [
     ['unknown storyline', healthCheck({ ai: { briefingSource: 'spotto-default', research: false, storyline: 'auto' } })],
     ['storyline on sdm', sdm({ ai: { briefingSource: 'spotto-default', research: false, storyline: 'cost' } })],

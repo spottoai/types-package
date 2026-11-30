@@ -24,3 +24,4 @@ not establish workflow implementation or deployment.
 | Backup posture                      | [Distinct per-kind backup job history](protection/backup-posture/backup-posture-types-package.md)                                                                     |
 
 - [Reporting access](reporting/reporting-access/reporting-access-types-package.md)
+- [Monitoring and alerting report](reporting/monitoring-and-alerting-report/monitoring-and-alerting-report-types-package.md)

@@ -9,6 +9,9 @@ export type SpaceStatus = 'active' | 'archived';
 /** Server-resolved availability. Only a finite, authorized selection can resolve. */
 export type SpaceCloudEvidence = 'referencesOnly' | 'resolvedEmpty' | 'unavailable' | 'resolved';
 
+/** A workload source uses the linked Area's resolved membership, narrowed by any Space selectors. */
+export type SpaceResourceSource = { kind: 'independent'; areaId?: never } | { kind: 'workload'; areaId: string };
+
 export interface SpaceAzureSubscription extends ProviderScope {
   providerName: ProviderName.Azure;
 }
@@ -62,6 +65,8 @@ export interface SpaceDetail extends SpaceSummary {
   /** Contains only references the current viewer may access at their owning source. */
   references: SpaceReferenceSummary[];
   cloudEvidence: SpaceCloudEvidence;
+  /** Resource source when visible to the viewer. Use cloudEvidence for availability. */
+  resourceSource?: SpaceResourceSource;
   /** Saved subscriptions visible to the current viewer. Other selections remain server-managed. */
   subscriptions?: SpaceSubscriptionSelection[];
   /** Saved resource groups visible to the current viewer. */
@@ -86,6 +91,8 @@ export interface SpaceCreateRequest {
   teamId?: string;
   areaId?: string;
   answerPreferences?: string;
+  /** Defaults to an independently configured Space. A workload source must use the linked Area. */
+  resourceSource?: SpaceResourceSource;
 }
 
 export interface SpaceRevisionRequest {
@@ -112,6 +119,8 @@ export interface SpaceSubscriptionUpdateRequest extends SpaceRevisionRequest {
   removeNamedScopes?: SpaceNamedScopeSelection[];
   /** Replaces the whole tag filter. Omit to keep it; an empty list clears it. */
   tags?: SpaceTagSelection[];
+  /** Omit to preserve the current resource source. Use independent to return to direct and named-scope selection. */
+  resourceSource?: SpaceResourceSource;
 }
 
 export type SpaceSelectionUpdateRequest = SpaceSubscriptionUpdateRequest;

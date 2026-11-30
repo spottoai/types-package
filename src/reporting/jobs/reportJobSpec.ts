@@ -5,6 +5,7 @@
  * Parsing is strict (unknown fields fail) and normalising: subscription IDs are lower-cased, de-duplicated and
  * sorted, so equal requests serialise to the same canonical JSON.
  */
+import { isRecommendationInvestigationResultRefV1, type RecommendationInvestigationResultRefV1 } from '../../recommendation-investigation';
 import {
   hasExactlyKeys,
   isBoundedPlainText,
@@ -120,6 +121,8 @@ export interface ReportJobAiAssistantV1 {
   research: boolean;
   /** Requester's storyline, only for REPORT_JOB_AI_STORYLINE_REPORT_TYPES. Absent = Spotto chooses from the evidence. */
   storyline?: ReportJobAiStoryline;
+  /** Exact company-scoped result revision accepted by the API for a health check. */
+  investigation?: RecommendationInvestigationResultRefV1;
 }
 
 export interface SdmReportJobSpecV1 {
@@ -373,8 +376,11 @@ const isBriefingText = (value: unknown): value is string =>
   !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value);
 
 const parseAiAssistant = (value: unknown, errors: string[], reportType: ReportJobReportType): ReportJobAiAssistantV1 | undefined => {
-  if (!isPlainRecord(value) || !hasExactlyKeys(value, ['briefingSource', 'research'], ['briefing', 'savedBriefingId', 'storyline'])) {
-    errors.push('ai: needs briefingSource and research, and optionally briefing, savedBriefingId and storyline');
+  if (
+    !isPlainRecord(value) ||
+    !hasExactlyKeys(value, ['briefingSource', 'research'], ['briefing', 'savedBriefingId', 'storyline', 'investigation'])
+  ) {
+    errors.push('ai: needs briefingSource and research, and optionally briefing, savedBriefingId, storyline and investigation');
     return undefined;
   }
   const { briefing, briefingSource, savedBriefingId, research, storyline } = value;
@@ -395,6 +401,9 @@ const parseAiAssistant = (value: unknown, errors: string[], reportType: ReportJo
   if (storyline !== undefined && !isReportJobAiStorylineReportType(reportType))
     errors.push(`ai.storyline: only ${REPORT_JOB_AI_STORYLINE_REPORT_TYPES.join(' and ')} reports accept a storyline`);
   else if (storyline !== undefined && !isReportJobAiStoryline(storyline)) errors.push(`ai.storyline: must be ${REPORT_JOB_AI_STORYLINES.join(', ')}`);
+  const investigation = isRecommendationInvestigationResultRefV1(value.investigation) ? value.investigation : undefined;
+  if (value.investigation !== undefined && (reportType !== 'health-check' || !investigation))
+    errors.push('ai.investigation: requires an exact run and result revision on a health check');
   if (errors.length > errorCount) return undefined;
   return {
     ...(briefing === undefined ? {} : { briefing: briefing as string }),
@@ -402,6 +411,7 @@ const parseAiAssistant = (value: unknown, errors: string[], reportType: ReportJo
     ...(savedBriefingId === undefined ? {} : { savedBriefingId: savedBriefingId as string }),
     research: research as boolean,
     ...(storyline === undefined ? {} : { storyline: storyline as ReportJobAiStoryline }),
+    ...(investigation === undefined ? {} : { investigation: { runId: investigation.runId, resultRevision: investigation.resultRevision } }),
   };
 };
 
@@ -522,8 +532,11 @@ const canonicalSpecObject = (spec: ReportJobSpecV1): unknown => {
       briefingSource: ai.briefingSource,
       ...(ai.savedBriefingId === undefined ? {} : { savedBriefingId: ai.savedBriefingId }),
       research: ai.research,
-      // Last, and only when chosen, so a job with no storyline keeps the identity it had before storylines existed.
       ...(ai.storyline === undefined ? {} : { storyline: ai.storyline }),
+      // Omit absent selections so existing reports retain their original request identities.
+      ...(ai.investigation === undefined
+        ? {}
+        : { investigation: { runId: ai.investigation.runId, resultRevision: ai.investigation.resultRevision } }),
     },
   };
 };

@@ -127,6 +127,8 @@ specs/reporting/*
 !specs/reporting/report-resource-type-spend-types.md
 !Specs/reporting/reporting-access/
 !Specs/reporting/reporting-access/*.md
+!Specs/reporting/monitoring-and-alerting-report/
+!Specs/reporting/monitoring-and-alerting-report/monitoring-and-alerting-report-types-package.md
 !specs/security/
 specs/security/*
 !specs/security/container-image-usage-types.md

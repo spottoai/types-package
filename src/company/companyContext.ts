@@ -10,6 +10,7 @@ export type CompanyContextSourceKind =
   | 'company-statement'
   | 'resource-note'
   | 'recommendation-discussion'
+  | 'recommendation-investigation'
   | 'decision-brief'
   | 'review-checklist'
   | 'ticket'
@@ -21,23 +22,34 @@ export type CompanyContextSourceVersion =
   | { kind: 'content-hash'; contentHash: string; revisionId?: never; generationId?: never };
 
 /** Locators address an exact version. Offsets, when supplied, use UTF-16 code units, end exclusive. */
-export type CompanyContextSourceLocator =
+type CompanyContextDocumentLocator =
   | { kind: 'document' }
   | { kind: 'question'; questionId: string }
   | { kind: 'passage'; passageId: string; startCharacter?: number; endCharacter?: number };
 
+export type CompanyContextSourceLocator = CompanyContextDocumentLocator | { kind: 'case'; caseId: string };
+
 export type CompanyContextSource = {
   companyId: string;
   sourceId: string;
-  locator: CompanyContextSourceLocator;
 } & (
   | {
       kind: 'company-note' | 'company-memory' | 'company-statement';
+      locator: CompanyContextDocumentLocator;
       version: Extract<CompanyContextSourceVersion, { kind: 'revision' }>;
     }
-  | { kind: 'environment'; version: Extract<CompanyContextSourceVersion, { kind: 'generation' }> }
+  | { kind: 'environment'; locator: CompanyContextDocumentLocator; version: Extract<CompanyContextSourceVersion, { kind: 'generation' }> }
   | {
-      kind: Exclude<CompanyContextSourceKind, 'company-note' | 'company-memory' | 'company-statement' | 'environment'>;
+      kind: 'recommendation-investigation';
+      locator: Extract<CompanyContextSourceLocator, { kind: 'case' }>;
+      version: Extract<CompanyContextSourceVersion, { kind: 'revision' }>;
+    }
+  | {
+      kind: Exclude<
+        CompanyContextSourceKind,
+        'company-note' | 'company-memory' | 'company-statement' | 'environment' | 'recommendation-investigation'
+      >;
+      locator: CompanyContextDocumentLocator;
       version: CompanyContextSourceVersion;
     }
 );
