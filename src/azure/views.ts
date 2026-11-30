@@ -328,6 +328,14 @@ export interface AzureResourcePluginItemDetailed {
   /** Resource-specific product URL resolved by the artifact producer. */
   product?: string;
   recommendations?: ResourceScopedRecommendation[];
+  /** Verified, compatible Azure VM resize choices from the latest resource scan. */
+  vmResizeOptions?: {
+    vmId: string;
+    currentSku: string;
+    targetSkus: string[];
+    assessedAt: string;
+    action: NonNullable<ResourceScopedRecommendation['action']>;
+  };
   /** Canonical deduplicated savings for this resource. */
   savings?: SavingsPotential;
   /** Optional linked context explaining related recommendations for this resource. */
@@ -519,6 +527,8 @@ export interface VmPricePerformanceSku {
   localMonthlyPrice?: number;
   numberOfCores?: number;
   memoryGB?: number;
+  /** Azure's sustained CPU baseline for this burstable SKU. */
+  baselineCpuPercent?: number;
   maxDataDiskCount?: number;
   maxRemoteStorageDisks?: number;
   resourceDiskSizeMB?: number;
@@ -651,6 +661,8 @@ export interface VmPricePerformanceTradeOffAlternative extends VmPricePerformanc
 }
 
 export interface VmPricePerformanceInsights {
+  /** The compatible size list uses Azure inventory and retail rates. */
+  availableForResize?: true;
   // Both provider engines publish this contract. Provider-specific capabilities,
   // benchmarks and commitment evidence remain optional and are never inferred.
   /** Keep the first version intentionally simple: compare alternatives only in the resource's current region. */

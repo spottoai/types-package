@@ -832,6 +832,11 @@ export interface RecommendationActionResponse {
   message?: string;
   affectedResources?: string[];
   eventId?: string;
+  /**
+   * From a permission check of a policy-managed fix: a fingerprint of the exact resources it checked. Send it back as
+   * `actionSelection.reviewedTargets` so the fix runs only on that reviewed set.
+   */
+  reviewedTargets?: string;
 }
 
 export type RecommendationActionPermissionFailureStatus = 'missing' | 'unknown' | 'unsupported';
@@ -867,6 +872,11 @@ export interface RecommendationActionSelection {
   actionVersion: string;
   parameters?: RecommendationActionParameters;
   acknowledgeNoRollback?: true;
+  /**
+   * The `reviewedTargets` fingerprint the permission check returned. Required to run a policy-managed fix on all
+   * affected resources; the API refuses the run when the affected set has changed since that check.
+   */
+  reviewedTargets?: string;
 }
 
 export type RecommendationActionExecutionTarget =
