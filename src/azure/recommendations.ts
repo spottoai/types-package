@@ -991,6 +991,96 @@ export interface RecommendationActionAuditListResponse {
   continuation?: { cursor: string };
 }
 
+/** Result for one target of a single-click fix attempt, as recorded by the provider engine. */
+export const SINGLE_CLICK_FIX_OUTCOMES = [
+  'changed',
+  'alreadyInTargetState',
+  'targetStateVerifiedOnRetry',
+  'skipped',
+  'unknown',
+  'blocked',
+  'failed',
+] as const;
+
+export type SingleClickFixOutcome = (typeof SINGLE_CLICK_FIX_OUTCOMES)[number];
+
+export type SingleClickFixAuditStatus = 'running' | 'blocked' | 'succeeded' | 'failed';
+
+/** `rollback` rows record an undo of an earlier `apply` row. Rows written before this field existed are `apply`. */
+export type SingleClickFixAuditKind = 'apply' | 'rollback';
+
+/**
+ * `onDemand`: the original values were saved and the change can be undone from history.
+ * `automaticOnly`: the engine restores the original state only when its own post-change check fails.
+ * `none`: the change cannot be reversed by the engine.
+ */
+export type SingleClickFixRollbackMode = 'onDemand' | 'automaticOnly' | 'none';
+
+export type SingleClickFixTrackedValue = boolean | number | string | null;
+
+/** One tracked setting before and after the change. Non-primitive or oversized values are omitted. */
+export interface SingleClickFixTrackedChange {
+  /** Tracked property path from the action definition. */
+  property: string;
+  /** Customer-readable label for the setting, when the action definition provides one. */
+  label?: string;
+  before?: SingleClickFixTrackedValue;
+  after?: SingleClickFixTrackedValue;
+}
+
+/** One target of one single-click fix attempt: GET /recommendations/azure/{companyId}/actions/audit. */
+export interface SingleClickFixAuditRecord {
+  auditId: string;
+  kind: SingleClickFixAuditKind;
+  subscriptionId: string;
+  /** Absent when the fix targets the subscription itself. */
+  resourceId?: string;
+  resourceType?: string;
+  recommendationId: string;
+  actionId: string;
+  actionVersion?: string;
+  actionTitle?: string;
+  /** Requests share one ID; every target in the request has its own record. */
+  requestId: string;
+  /** Number of targets in the request. */
+  targetCount?: number;
+  actorUserId?: string;
+  actorDisplayName?: string;
+  requestedAt: string;
+  startedAt: string;
+  completedAt?: string;
+  status: SingleClickFixAuditStatus;
+  outcome?: SingleClickFixOutcome;
+  automaticRollbackExecuted: boolean;
+  rollbackMode?: SingleClickFixRollbackMode;
+  /** On `rollback` records: the apply record that was undone. */
+  rollbackOfAuditId?: string;
+  /** On `apply` records that were undone. */
+  rollbackAuditId?: string;
+  rolledBackAt?: string;
+  rolledBackByUserId?: string;
+  rolledBackByDisplayName?: string;
+  trackedProperties: string[];
+  trackedChanges: SingleClickFixTrackedChange[];
+  providerFailureCode?: string;
+}
+
+export interface SingleClickFixAuditPage {
+  records: SingleClickFixAuditRecord[];
+  nextCursor?: string;
+}
+
+/** POST /recommendations/{providerName}/{companyId}/actions/audit/{auditId}/rollback */
+export interface SingleClickFixRollbackRequest {
+  reason?: string;
+}
+
+export interface SingleClickFixRollbackResponse {
+  success: true;
+  eventId: string;
+  message: string;
+}
+
 export interface ServiceRetirementRecommendation {
   Id: string;
   ServiceName: string;
