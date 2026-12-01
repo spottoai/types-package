@@ -15,6 +15,21 @@ export const MONITORING_REPORT_LIMITS = {
   costs: 50,
   rateInputs: 12,
   evidenceReferences: 12,
+  rules: 300,
+  ruleTargets: 20,
+  ruleActionGroups: 10,
+  ruleConditions: 20,
+  ruleSettingComparisons: 10,
+  metricCriteria: 10,
+  metricDimensions: 10,
+  metricDimensionValues: 10,
+  logTables: 10,
+  openAlerts: 100,
+  topologyNodes: 400,
+  topologyEdges: 1200,
+  groupMembers: 100,
+  topologyMembers: 1200,
+  dataStreams: 12,
 } as const;
 
 export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
@@ -26,6 +41,10 @@ export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
   'action-groups',
   'processing-rules',
   'telemetry',
+  /** Resource and subscription diagnostic settings. */
+  'diagnostic-settings',
+  /** Data collection rule associations and the rules' workspace destinations. */
+  'data-collection-associations',
   'change-history',
   'workload-context',
   'billing',
@@ -105,12 +124,13 @@ export interface MonitoringReportTelemetryV1 {
 }
 
 export const MONITORING_REPORT_CHANNELS = ['email', 'sms', 'voice', 'push', 'webhook', 'service-desk', 'event-stream', 'automation'] as const;
+export type MonitoringReportChannelV1 = (typeof MONITORING_REPORT_CHANNELS)[number];
 
 export interface MonitoringReportRoutingV1 {
   state: 'configured' | 'referenced' | 'missing' | 'disabled' | 'unverified';
   suppression: 'suppressed' | 'not-suppressed' | 'unknown';
   /** Authorized destination types only. Unknown channels remain absent. */
-  channels?: (typeof MONITORING_REPORT_CHANNELS)[number][];
+  channels?: MonitoringReportChannelV1[];
   delivery: { state: 'unverified' } | { state: 'verified'; method: 'route-test' | 'condition-to-response-test' | 'receipt'; verifiedAtUtc: string };
 }
 
@@ -252,6 +272,210 @@ export type MonitoringReportCostV1 =
       assumptions?: string;
     });
 
+export type MonitoringReportRuleFamilyV1 = (typeof MONITORING_REPORT_RULE_FAMILIES)[number];
+
+export const MONITORING_REPORT_COMPARISON_OPERATORS = ['gt', 'ge', 'lt', 'le', 'eq', 'ne'] as const;
+
+export interface MonitoringReportMetricDimensionV1 {
+  name: string;
+  operator: 'include' | 'exclude';
+  /** Display-safe values only. Withheld values contribute to the omitted count. */
+  values: ReportBoundedRows<string>;
+}
+
+export interface MonitoringReportMetricCriterionV1 {
+  metricName: string;
+  metricNamespace?: string;
+  aggregation?: string;
+  operator?: (typeof MONITORING_REPORT_COMPARISON_OPERATORS)[number];
+  threshold?: { type: 'static'; value: number } | { type: 'dynamic'; sensitivity: 'low' | 'medium' | 'high' };
+  failingPeriods?: { violations: number; periods: number };
+  dimensions?: ReportBoundedRows<MonitoringReportMetricDimensionV1>;
+}
+
+/** A display-safe signal summary. Query text, payloads and receiver details have no fields. */
+export type MonitoringReportRuleSignalV1 =
+  | {
+      kind: 'metric';
+      /** The metric conditions Azure evaluates together. */
+      criteria: ReportBoundedRows<MonitoringReportMetricCriterionV1>;
+      windowSeconds?: number;
+      frequencySeconds?: number;
+    }
+  | {
+      kind: 'log-search';
+      /** Log table names referenced by the query, never the query itself. */
+      tables: string[];
+      windowSeconds?: number;
+      frequencySeconds?: number;
+      failingPeriods?: { violations: number; periods: number };
+    }
+  | { kind: 'activity-log'; category: string }
+  | { kind: 'smart-detector'; detector: string };
+
+/** Where a rule applies. Resource lists are bounded and count what they omit. */
+export type MonitoringReportRuleScopeV1 =
+  | { kind: 'resources'; targets: MonitoringReportTargetV1[]; omittedTargetCount: number }
+  | { kind: 'resource-group' | 'subscription' | 'workspace'; target: MonitoringReportTargetV1 }
+  | { kind: 'unknown' };
+
+export const MONITORING_REPORT_COMPARED_SETTINGS = [
+  'threshold-type',
+  'threshold',
+  'sensitivity',
+  'operator',
+  'aggregation',
+  'window',
+  'frequency',
+  'failing-periods',
+  'severity',
+] as const;
+
+/** Structured difference from the baseline reference for one matched condition. */
+export interface MonitoringReportSettingComparisonV1 {
+  conditionId: string;
+  managedBy: 'customer' | 'amba';
+  rows: { setting: (typeof MONITORING_REPORT_COMPARED_SETTINGS)[number]; current: string; reference: string }[];
+}
+
+/** One collected rule, including disabled and inventory-only records and rules that match no condition. */
+export interface MonitoringReportRuleV1 {
+  /** The same opaque identity used by findings and alert groups. */
+  id: string;
+  name: string;
+  family: MonitoringReportRuleFamilyV1;
+  state: 'enabled' | 'disabled' | 'unknown';
+  /** `inventory-only` records establish existence only. */
+  detail: 'definition' | 'inventory-only';
+  severity?: MonitoringReportSeverityV1;
+  signal?: MonitoringReportRuleSignalV1;
+  scope: MonitoringReportRuleScopeV1;
+  /** Opaque action group identities. Matching topology nodes carry their labels and channels. */
+  actionGroupIds: string[];
+  /** Matched baseline condition identities, bounded by the rule condition limit. */
+  matchedConditionIds: string[];
+  settingComparisons?: MonitoringReportSettingComparisonV1[];
+  /** Absent when alert history is unobserved. Counts cover the report window. */
+  activity?: { firedCount: number; openCount: number };
+  evidence: MonitoringReportEvidenceRefV1[];
+}
+
+export interface MonitoringReportOpenAlertV1 {
+  id: string;
+  /** Absent when the instance could not be joined to a collected rule. */
+  ruleId?: string;
+  ruleName: string;
+  target: MonitoringReportTargetV1;
+  severity: MonitoringReportSeverityV1;
+  startedAtUtc: string;
+  lastChangedAtUtc?: string;
+  condition: 'fired' | 'resolved' | 'unknown';
+  response: 'new' | 'acknowledged' | 'closed' | 'unknown';
+  /** Azure can leave stateless events fired. Statefulness may be unknown when a rule cannot be resolved. */
+  statefulness: 'stateful' | 'stateless' | 'unknown';
+}
+
+export type MonitoringReportObservedOpenAlertsV1 = MonitoringReportObservedCoverageV1 & {
+  observedWindow: MonitoringReportWindowV1;
+  /** Counts describe the observed instances. For partial reads the total across the requested window may be unknown. */
+  alerts: ReportBoundedRows<MonitoringReportOpenAlertV1>;
+};
+
+export type MonitoringReportOpenAlertsV1 = MonitoringReportUnobservedCoverageV1 | MonitoringReportObservedOpenAlertsV1;
+
+export const MONITORING_REPORT_TOPOLOGY_NODE_KINDS = [
+  'subscription',
+  'resource',
+  /** Resources of one type with the same evidence-qualified path. */
+  'resource-group',
+  'telemetry-component',
+  'workspace',
+  'data-collection-rule',
+  'diagnostic-destination',
+  'alert-rule',
+  'action-group',
+] as const;
+
+export const MONITORING_REPORT_PATH_STATES = [
+  'monitored',
+  'logs-without-rule',
+  'signal-without-rule',
+  'rule-without-route',
+  'no-telemetry',
+  'unknown',
+] as const;
+
+export const MONITORING_REPORT_TOPOLOGY_EDGE_KINDS = [
+  'sends-telemetry',
+  'sends-logs',
+  'collected-by',
+  'stores-in',
+  'watches',
+  'queries',
+  'notifies',
+] as const;
+
+/** Azure Monitor agents on a machine. `log-analytics-agent` is the retired agent; `both` is a migration in progress. */
+export const MONITORING_REPORT_MACHINE_AGENTS = ['azure-monitor-agent', 'log-analytics-agent', 'both', 'none'] as const;
+export type MonitoringReportMachineAgentV1 = (typeof MONITORING_REPORT_MACHINE_AGENTS)[number];
+
+export type MonitoringReportTopologyNodeKindV1 = (typeof MONITORING_REPORT_TOPOLOGY_NODE_KINDS)[number];
+export type MonitoringReportTopologyEdgeKindV1 = (typeof MONITORING_REPORT_TOPOLOGY_EDGE_KINDS)[number];
+
+export type MonitoringReportTopologyRoutingV1 =
+  | { state: 'configured'; channels: [MonitoringReportChannelV1, ...MonitoringReportChannelV1[]] }
+  | { state: 'disabled'; channels?: MonitoringReportChannelV1[] }
+  | { state: 'referenced' | 'unverified'; channels?: never };
+
+export type MonitoringReportTopologyNodeV1 = {
+  /** Resource and subscription nodes reuse the report target ID for that entity. */
+  id: string;
+  label: string;
+} & (
+  | { kind: 'subscription' }
+  | {
+      kind: 'resource';
+      resourceType?: string;
+      pathState: (typeof MONITORING_REPORT_PATH_STATES)[number];
+      /** Machines only. Absent when the machine's extensions were not read. */
+      monitoringAgent?: MonitoringReportMachineAgentV1;
+    }
+  | {
+      kind: 'resource-group';
+      resourceType: string;
+      pathState: (typeof MONITORING_REPORT_PATH_STATES)[number];
+      /** Shared by every member, like the path. */
+      monitoringAgent?: MonitoringReportMachineAgentV1;
+      /** Retained members use their individual report target IDs and share this group's edges. */
+      members: ReportBoundedRows<MonitoringReportTargetV1 & { kind: 'resource' }>;
+    }
+  | { kind: 'telemetry-component' | 'workspace' | 'data-collection-rule'; resourceType?: string }
+  | { kind: 'alert-rule'; ruleId?: string }
+  | { kind: 'action-group'; routing: MonitoringReportTopologyRoutingV1 }
+  | { kind: 'diagnostic-destination'; resourceType?: string; destinationKind: 'storage' | 'event-hub' | 'partner' }
+);
+
+export interface MonitoringReportTopologyEdgeV1 {
+  id: string;
+  kind: MonitoringReportTopologyEdgeKindV1;
+  from: string;
+  to: string;
+  /** Configured from a definition, observed from attributed recent data, or inferred from a documented rule. */
+  evidence: 'configured' | 'observed' | 'inferred';
+  source: MonitoringReportConfigurationSourceV1;
+  /** `sends-logs`: enabled log category count, and whether metrics are exported. */
+  logCategoryCount?: number;
+  metrics?: boolean;
+  /** `collected-by` and `stores-in` from a data collection rule: stream families. */
+  streams?: string[];
+}
+
+/** Edges reference nodes in the same topology. One link can carry distinct configured and observed evidence rows. */
+export interface MonitoringReportTopologyV1 {
+  nodes: ReportBoundedRows<MonitoringReportTopologyNodeV1>;
+  edges: ReportBoundedRows<MonitoringReportTopologyEdgeV1>;
+}
+
 /** Scope-level data used by both the stored evidence and the authorized response. */
 export interface MonitoringReportScopeDataV1 {
   baselineVersion: string;
@@ -262,6 +486,12 @@ export interface MonitoringReportScopeDataV1 {
   actions: ReportBoundedRows<MonitoringReportActionV1>;
   activity: MonitoringReportAlertActivityV1;
   costs: ReportBoundedRows<MonitoringReportCostV1>;
+  /** Optional: every collected rule. */
+  rules?: ReportBoundedRows<MonitoringReportRuleV1>;
+  /** Optional: firing conditions and alerts awaiting a response, from the same scan read as activity. */
+  openAlerts?: MonitoringReportOpenAlertsV1;
+  /** Optional: the monitoring map. */
+  topology?: MonitoringReportTopologyV1;
 }
 
 export interface MonitoringReportEvidenceBindingV1 {
@@ -275,11 +505,27 @@ export interface MonitoringReportEvidenceV1 extends MonitoringReportEvidenceBind
   schemaVersion: typeof MONITORING_REPORT_SCHEMA_VERSION;
   window: MonitoringReportWindowV1;
   report: MonitoringReportScopeDataV1;
+  /** Storage only. Owning scopes for retained nodes resolved in other subscriptions. Authorize before exposing their details. */
+  externalTopologyScopes?: { nodeId: string; scope: MonitoringReportScopeV1 }[];
 }
 
 export type MonitoringReportScopeResultV1 =
   | { state: 'available'; scope: MonitoringReportScopeV1; artifactGeneration: ArtifactGeneration; report: MonitoringReportScopeDataV1 }
   | { state: 'unavailable'; scope: MonitoringReportScopeV1; reason: Exclude<MonitoringReportUnobservedStateV1, 'disabled'> };
+
+export type MonitoringLiveOpenAlertsFallbackReasonV1 = 'permission-denied' | 'unavailable' | 'throttled';
+
+/** Open alerts for one authorized subscription, with the requested window and the result of the live or fallback read. */
+export type MonitoringLiveOpenAlertsResponseV1 = {
+  schemaVersion: typeof MONITORING_REPORT_SCHEMA_VERSION;
+  companyId: string;
+  scope: MonitoringReportScopeV1;
+  window: MonitoringReportWindowV1;
+} & (
+  | { origin: 'live'; fallbackReason?: never; openAlerts: Exclude<MonitoringReportObservedOpenAlertsV1, { state: 'stale' }> }
+  | { origin: 'scan'; fallbackReason: MonitoringLiveOpenAlertsFallbackReasonV1; openAlerts: MonitoringReportObservedOpenAlertsV1 }
+  | { origin: 'unavailable'; fallbackReason: MonitoringLiveOpenAlertsFallbackReasonV1; openAlerts: MonitoringReportUnobservedCoverageV1 }
+);
 
 /** Results for authorized subscriptions only. The API owns authorization and projection before returning this response. */
 export interface MonitoringReportResponseV1 {

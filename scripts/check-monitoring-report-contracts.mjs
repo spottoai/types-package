@@ -211,3 +211,306 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
     assert.equal(isMonitoringReportEvidenceV1(withReport({ costs: rows(billed) })), false);
   });
 }
+
+// Monitoring map, rule inventory and open alerts (optional version-one sections).
+const at = window.throughExclusive;
+const mapSources = [
+  ...fixture.report.sources,
+  { source: 'telemetry', coverage: { state: 'complete', observedAtUtc: at, generationId: 'telemetry-one' } },
+  { source: 'diagnostic-settings', coverage: { state: 'partial', reason: 'truncated', observedAtUtc: at, generationId: 'diagnostics-one' } },
+];
+const appTarget = { kind: 'resource', id: 'app-checkout', label: 'app-checkout' };
+const ruleOne = {
+  id: 'rule-one',
+  name: 'Checkout response time',
+  family: 'metric-rules',
+  state: 'enabled',
+  detail: 'definition',
+  severity: 'sev2',
+  signal: {
+    kind: 'metric',
+    criteria: rows({
+      metricName: 'HttpResponseTime',
+      aggregation: 'Average',
+      operator: 'gt',
+      threshold: { type: 'static', value: 5 },
+      failingPeriods: { violations: 1, periods: 1 },
+    }),
+    windowSeconds: 900,
+    frequencySeconds: 300,
+  },
+  scope: { kind: 'resources', targets: [appTarget], omittedTargetCount: 0 },
+  actionGroupIds: ['ag-app-alerts'],
+  matchedConditionIds: fixture.report.findings.rows.map(row => row.conditionId).slice(0, 1),
+  settingComparisons: [
+    {
+      conditionId: fixture.report.findings.rows[0].conditionId,
+      managedBy: 'customer',
+      rows: [{ setting: 'window', current: '15 min', reference: '5 min' }],
+    },
+  ],
+  evidence: [{ source: 'metric-rules', evidenceId: 'rule-one-definition' }],
+};
+const inventoryOnly = {
+  id: 'rule-heartbeat',
+  name: 'VM heartbeat',
+  family: 'log-search-rules',
+  state: 'unknown',
+  detail: 'inventory-only',
+  scope: { kind: 'unknown' },
+  actionGroupIds: [],
+  matchedConditionIds: [],
+  evidence: [{ source: 'inventory', evidenceId: 'rule-heartbeat-inventory' }],
+};
+const topology = {
+  nodes: rows(
+    { id: 'app-checkout', kind: 'resource', label: 'app-checkout', resourceType: 'microsoft.web/sites', pathState: 'monitored' },
+    { id: 'appi-checkout', kind: 'telemetry-component', label: 'appi-checkout', resourceType: 'microsoft.insights/components' },
+    { id: 'law-shared', kind: 'workspace', label: 'law-shared' },
+    {
+      id: 'vm-group',
+      kind: 'resource-group',
+      label: 'Virtual machines',
+      resourceType: 'microsoft.compute/virtualmachines',
+      pathState: 'logs-without-rule',
+      members: { totalCount: 63, omittedCount: 62, rows: [{ kind: 'resource', id: 'vm-one', label: 'vm-one' }] },
+    },
+    { id: 'node-rule-one', kind: 'alert-rule', label: 'Checkout response time', ruleId: 'rule-one' },
+    { id: 'ag-app-alerts', kind: 'action-group', label: 'ag-app-alerts', routing: { state: 'referenced' } }
+  ),
+  edges: rows(
+    { id: 'e1', kind: 'sends-telemetry', from: 'app-checkout', to: 'appi-checkout', evidence: 'observed', source: 'telemetry' },
+    { id: 'e2', kind: 'stores-in', from: 'appi-checkout', to: 'law-shared', evidence: 'configured', source: 'telemetry' },
+    {
+      id: 'e3',
+      kind: 'sends-logs',
+      from: 'vm-group',
+      to: 'law-shared',
+      evidence: 'configured',
+      source: 'diagnostic-settings',
+      logCategoryCount: 3,
+      metrics: true,
+    },
+    { id: 'e4', kind: 'watches', from: 'node-rule-one', to: 'app-checkout', evidence: 'configured', source: 'metric-rules' },
+    { id: 'e5', kind: 'notifies', from: 'node-rule-one', to: 'ag-app-alerts', evidence: 'configured', source: 'metric-rules' }
+  ),
+};
+const openAlert = {
+  id: 'alert-one',
+  ruleId: 'rule-one',
+  ruleName: 'Checkout response time',
+  target: appTarget,
+  severity: 'sev2',
+  startedAtUtc: window.fromInclusive,
+  condition: 'resolved',
+  response: 'new',
+  statefulness: 'stateful',
+};
+const openAlerts = { state: 'complete', observedAtUtc: at, generationId: observed.generationId, observedWindow: window, alerts: rows(openAlert) };
+const mapActivity = {
+  ...observed,
+  firedCount: 1,
+  activeConditionCount: 0,
+  openResponseCount: 1,
+  byDay: [{ utcDate: window.fromInclusive.slice(0, 10), firedCount: 1 }],
+  bySeverity: [{ severity: 'sev2', firedCount: 1 }],
+  ruleTargetGroups: rows({ ruleId: ruleOne.id, target: appTarget, firedCount: 1 }),
+};
+const mapReport = { sources: mapSources, rules: rows(ruleOne, inventoryOnly), activity: mapActivity, openAlerts, topology };
+
+for (const [format, api] of Object.entries({ esm, cjs })) {
+  const { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1, isMonitoringLiveOpenAlertsResponseV1 } = api;
+  const accepts = report => isMonitoringReportEvidenceV1(withReport({ ...mapReport, ...report }), binding);
+  const edge = (patch, index = 0) => ({
+    topology: { ...topology, edges: rows(...topology.edges.rows.map((row, i) => (i === index ? { ...row, ...patch } : row))) },
+  });
+
+  test(`${format} accepts the map, rule inventory and open alerts, and older reports without them`, () => {
+    assert.equal(accepts({}), true);
+    assert.equal(isMonitoringReportResponseV1(publicProjection({ ...fixture.report, ...mapReport })), true);
+    assert.equal(isMonitoringReportEvidenceV1(fixture, binding), true);
+    assert.equal(accepts({ activity: { state: 'permission-denied' }, openAlerts: { state: 'permission-denied' } }), true);
+  });
+
+  test(`${format} keeps inventory-only rules unresolved and rule details display-safe`, () => {
+    assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, signal: { kind: 'log-search', tables: ['Heartbeat'] } }) }), false);
+    assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, matchedConditionIds: ['cpu'] }) }), false);
+    assert.equal(accepts({ rules: rows({ ...ruleOne, signal: { kind: 'log-search', tables: ['Heartbeat'] } }, inventoryOnly) }), false);
+    assert.equal(accepts({ rules: rows({ ...ruleOne, signal: { ...ruleOne.signal, query: 'Heartbeat | take 1' } }, inventoryOnly) }), false);
+    assert.equal(
+      accepts({ rules: rows({ ...ruleOne, settingComparisons: [{ ...ruleOne.settingComparisons[0], conditionId: 'other' }] }, inventoryOnly) }),
+      false
+    );
+    const withRuleActivity = rows({ ...ruleOne, activity: { firedCount: 1, openCount: 1 } }, inventoryOnly);
+    assert.equal(accepts({ rules: withRuleActivity }), true);
+    assert.equal(accepts({ rules: withRuleActivity, activity: { state: 'disabled' }, openAlerts: undefined }), false, 'history unobserved');
+    assert.equal(accepts({ rules: rows({ ...ruleOne, activity: { firedCount: 0, openCount: 1 } }, inventoryOnly) }), false);
+    assert.equal(accepts({ rules: rows({ ...ruleOne, evidence: [{ source: 'pricing', evidenceId: 'price-one' }] }, inventoryOnly) }), false);
+    assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, state: 'enabled' }) }), false);
+    assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, actionGroupIds: ['ag-app-alerts'] }) }), false);
+    const deniedLogDefinition = { ...inventoryOnly, detail: 'definition', evidence: [{ source: 'log-search-rules', evidenceId: 'rule-heartbeat' }] };
+    assert.equal(accepts({ rules: rows(ruleOne, deniedLogDefinition) }), false, 'an unread source cannot substantiate a definition');
+    assert.equal(accepts({ rules: rows(inventoryOnly) }), false, 'a complete rule list resolves configured matches');
+    assert.equal(accepts({ rules: rows({ ...ruleOne, state: 'disabled', matchedConditionIds: [], settingComparisons: undefined }) }), false);
+    assert.equal(accepts({ rules: rows({ ...ruleOne, matchedConditionIds: [], settingComparisons: undefined }) }), false);
+    assert.equal(accepts({ rules: { totalCount: 2, omittedCount: 1, rows: [inventoryOnly] }, topology: undefined }), true);
+  });
+
+  test(`${format} preserves bounded metric criteria and display-safe dimensions`, () => {
+    const cosmos = {
+      metricName: 'TotalRequests',
+      metricNamespace: 'Microsoft.DocumentDB/databaseAccounts',
+      aggregation: 'Count',
+      operator: 'gt',
+      threshold: { type: 'static', value: 0 },
+      dimensions: rows({ name: 'StatusCode', operator: 'include', values: rows('429') }),
+    };
+    const withCriteria = criteria => accepts({ rules: rows({ ...ruleOne, signal: { ...ruleOne.signal, criteria } }, inventoryOnly) });
+    assert.equal(withCriteria(rows(cosmos, ruleOne.signal.criteria.rows[0])), true);
+    assert.equal(withCriteria({ totalCount: 2, omittedCount: 1, rows: [cosmos] }), true);
+    assert.equal(
+      withCriteria(
+        rows({ ...cosmos, dimensions: rows({ name: 'TenantId', operator: 'exclude', values: { totalCount: 1, omittedCount: 1, rows: [] } }) })
+      ),
+      true
+    );
+    assert.equal(withCriteria(rows({ ...cosmos, dimensions: rows({ name: 'StatusCode', operator: 'include', values: rows() }) })), false);
+    assert.equal(withCriteria(rows({ ...cosmos, rawCriteria: {} })), false);
+  });
+
+  test(`${format} checks map edge direction, evidence and source coverage`, () => {
+    assert.equal(accepts(edge({ evidence: 'inferred' }, 3)), false, 'rule links come from definitions');
+    assert.equal(accepts(edge({ evidence: 'inferred' }, 0)), true, 'telemetry links can be inferred');
+    assert.equal(accepts(edge({ from: 'app-checkout', to: 'node-rule-one' }, 3)), false);
+    assert.equal(accepts(edge({ to: 'missing-node' }, 1)), false);
+    assert.equal(accepts(edge({ source: 'action-groups' }, 4)), false, 'denied sources cannot supply edges');
+    assert.equal(accepts(edge({ source: 'pricing' }, 4)), false, 'pricing cannot establish rule routing');
+    assert.equal(accepts(edge({ evidence: 'observed' }, 2)), false, 'diagnostic settings prove configuration only');
+    assert.equal(accepts(edge({ evidence: 'observed', source: 'telemetry', logCategoryCount: undefined, metrics: undefined }, 2)), true);
+    assert.equal(accepts(edge({ logCategoryCount: 2 }, 3)), false);
+    const dcrSources = [
+      ...mapSources,
+      { source: 'data-collection-associations', coverage: { state: 'complete', observedAtUtc: at, generationId: 'dcr-one' } },
+    ];
+    assert.equal(
+      accepts({ ...edge({ source: 'data-collection-associations' }, 1), sources: dcrSources }),
+      true,
+      'data collection rules route to workspaces'
+    );
+    assert.equal(accepts(edge({ source: 'data-collection-associations' }, 1)), false, 'the source must be observed');
+    const nodes = topology.nodes.rows.map(node => (node.kind === 'resource-group' ? { ...node, members: rows(node.members.rows[0]) } : node));
+    assert.equal(accepts({ topology: { ...topology, nodes: rows(...nodes) } }), false);
+    const unknownRule = topology.nodes.rows.map(node => (node.ruleId ? { ...node, ruleId: 'rule-missing' } : node));
+    assert.equal(accepts({ topology: { ...topology, nodes: rows(...unknownRule) } }), false);
+    const groupNodes = topology.nodes.rows.map(node =>
+      node.kind === 'action-group' ? { ...node, routing: { state: 'configured', channels: ['email'] } } : node
+    );
+    const resolvedGroup = { ...topology, nodes: rows(...groupNodes) };
+    assert.equal(accepts({ topology: resolvedGroup }), false, 'rule evidence alone cannot resolve destination channels');
+    const observedGroupSources = mapSources.map(source =>
+      source.source === 'action-groups' ? { ...source, coverage: { state: 'complete', observedAtUtc: at, generationId: 'groups-one' } } : source
+    );
+    assert.equal(accepts({ topology: resolvedGroup, sources: observedGroupSources }), true);
+    const emptyGroup = groupNodes.map(node => (node.kind === 'action-group' ? { ...node, routing: { state: 'configured', channels: [] } } : node));
+    assert.equal(accepts({ topology: { ...topology, nodes: rows(...emptyGroup) }, sources: observedGroupSources }), false);
+  });
+
+  test(`${format} keeps independent path evidence and accounts for retained group members`, () => {
+    const observedLogFlow = { id: 'e6', kind: 'sends-logs', from: 'vm-group', to: 'law-shared', evidence: 'observed', source: 'telemetry' };
+    const subscription = { id: 'scope-one', kind: 'subscription', label: 'Azure subscription' };
+    const activityExport = {
+      id: 'e7',
+      kind: 'sends-logs',
+      from: subscription.id,
+      to: 'law-shared',
+      evidence: 'configured',
+      source: 'diagnostic-settings',
+    };
+    const expanded = { nodes: rows(...topology.nodes.rows, subscription), edges: rows(...topology.edges.rows, observedLogFlow, activityExport) };
+    assert.equal(accepts({ topology: expanded }), true);
+    assert.equal(accepts({ topology: { ...expanded, edges: rows(...expanded.edges.rows, { ...observedLogFlow, id: 'duplicate-e6' }) } }), false);
+    const group = topology.nodes.rows.find(node => node.kind === 'resource-group');
+    const sameMember = { ...group, id: 'duplicate-members' };
+    assert.equal(accepts({ topology: { ...expanded, nodes: rows(...expanded.nodes.rows, sameMember) } }), false);
+    const missingPath = topology.nodes.rows.map(node => (node.kind === 'resource' ? { ...node, pathState: undefined } : node));
+    assert.equal(accepts({ topology: { ...topology, nodes: rows(...missingPath) } }), false);
+  });
+
+  test(`${format} flags machine agents only from observed data collection evidence`, () => {
+    const dcrObserved = [
+      ...mapSources,
+      { source: 'data-collection-associations', coverage: { state: 'complete', observedAtUtc: at, generationId: 'dcr-one' } },
+    ];
+    const withAgent = (kind, monitoringAgent) => ({
+      topology: { ...topology, nodes: rows(...topology.nodes.rows.map(node => (node.kind === kind ? { ...node, monitoringAgent } : node))) },
+    });
+    assert.equal(accepts({ ...withAgent('resource-group', 'log-analytics-agent'), sources: dcrObserved }), true, 'retired agent on a machine group');
+    assert.equal(accepts({ ...withAgent('resource', 'both'), sources: dcrObserved }), true, 'migration in progress');
+    assert.equal(accepts(withAgent('resource-group', 'log-analytics-agent')), false, 'agent needs an observed source');
+    assert.equal(accepts({ ...withAgent('resource-group', 'unknown'), sources: dcrObserved }), false, 'absence means unread');
+    assert.equal(accepts({ ...withAgent('workspace', 'none'), sources: dcrObserved }), false, 'only resource nodes carry agents');
+  });
+
+  test(`${format} accepts external topology scope bindings only in stored evidence`, () => {
+    const evidence = withReport(mapReport);
+    const externalNode = { nodeId: 'ag-app-alerts', scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } };
+    const withScopes = (...externalTopologyScopes) => ({ ...evidence, externalTopologyScopes });
+    assert.equal(isMonitoringReportEvidenceV1(withScopes(externalNode), binding), true);
+    assert.equal(isMonitoringReportEvidenceV1(withScopes({ ...externalNode, nodeId: 'omitted-node' }), binding), false);
+    assert.equal(isMonitoringReportEvidenceV1(withScopes({ ...externalNode, scope }), binding), false);
+    assert.equal(isMonitoringReportEvidenceV1(withScopes(externalNode, externalNode), binding), false);
+    assert.equal(isMonitoringReportResponseV1({ ...publicProjection(evidence.report), externalTopologyScopes: [externalNode] }), false);
+  });
+
+  test(`${format} validates scan alert states and binds the list to the activity observation`, () => {
+    assert.equal(accepts({ activity: { state: 'disabled' } }), false, 'open alerts need an observed scan');
+    assert.equal(accepts({ openAlerts: { ...openAlerts, generationId: 'unrelated-alert-history' } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, observedAtUtc: '2026-12-02T00:00:00.000Z' } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: { totalCount: 2, omittedCount: 1, rows: [openAlert] } } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, condition: undefined }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, response: 'closed' }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, response: 'unknown' }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, condition: 'unknown', response: 'closed' }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, ruleId: 'missing-rule' }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, lastChangedAtUtc: '2026-01-01T00:00:00.000Z' }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, lastChangedAtUtc: '2026-12-02T00:00:00.000Z' }) } }), false);
+    assert.equal(accepts({ openAlerts: { ...openAlerts, alerts: rows({ ...openAlert, context: { payload: 1 } }) } }), false);
+  });
+
+  test(`${format} distinguishes live evidence, scan fallback, and unavailable open alerts`, () => {
+    const live = { schemaVersion: 1, companyId, scope, window, origin: 'live', openAlerts };
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1(live), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, fallbackReason: 'permission-denied' }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...openAlerts, alerts: rows() } }), true);
+    const partial = { ...openAlerts, state: 'partial', reason: 'truncated', alerts: rows() };
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: partial }), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...partial, reason: undefined } }), false);
+
+    const firingClosed = { ...openAlert, condition: 'fired', response: 'closed', statefulness: 'unknown', ruleId: undefined };
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...openAlerts, alerts: rows(firingClosed) } }), true);
+    const olderScanTime = '2026-11-30T00:00:00.000Z';
+    const olderScan = { ...openAlerts, observedAtUtc: olderScanTime, observedWindow: { ...window, throughExclusive: olderScanTime } };
+    const stale = { ...olderScan, state: 'stale', reason: 'previous-observation' };
+    const scan = { ...live, origin: 'scan', fallbackReason: 'permission-denied', openAlerts: stale };
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1(scan), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...scan, openAlerts: partial }), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...scan, openAlerts: olderScan }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...scan, fallbackReason: undefined }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: stale }), false);
+    const unavailable = { ...live, origin: 'unavailable', fallbackReason: 'unavailable', openAlerts: { state: 'not-collected' } };
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1(unavailable), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...unavailable, origin: 'scan' }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...unavailable, openAlerts: { state: 'not-collected', alerts: rows() } }), false);
+    const narrower = { fromInclusive: '2026-11-10T00:00:00.000Z', throughExclusive: at };
+    assert.equal(
+      isMonitoringLiveOpenAlertsResponseV1({ ...live, window: narrower }),
+      false,
+      'direct live rows must start within the requested window'
+    );
+    assert.equal(
+      isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...openAlerts, observedWindow: narrower, alerts: rows() } }),
+      false,
+      'a complete result must cover the requested window'
+    );
+  });
+}
