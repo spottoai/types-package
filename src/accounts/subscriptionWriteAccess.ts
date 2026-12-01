@@ -90,6 +90,8 @@ export interface AzureRecommendationFixDisableRequest {
 export interface AzureRecommendationFixCatalog {
   /** Identifies the exact role operations and verified action coverage. */
   version: string;
+  /** Catalog uses per-action audit and reviewed SKU release checks. */
+  verificationVersion?: 1;
   roles: AzureRecommendationFixRole[];
 }
 

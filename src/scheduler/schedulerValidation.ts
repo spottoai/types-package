@@ -60,10 +60,11 @@ function isFiveFieldCronExpression(value: unknown): value is string {
 function isRecommendationActionSelection(value: unknown): value is RecommendationActionSelection {
   return (
     isRecord(value) &&
-    hasOnlyKeys(value, ['actionId', 'actionVersion', 'parameters', 'acknowledgeNoRollback']) &&
+    hasOnlyKeys(value, ['actionId', 'actionVersion', 'parameters', 'acknowledgeNoRollback', 'confirmedPreChecks']) &&
     isBoundedString(value.actionId, 500) &&
     isBoundedString(value.actionVersion, 500) &&
     (value.acknowledgeNoRollback === undefined || value.acknowledgeNoRollback === true) &&
+    (value.confirmedPreChecks === undefined || value.confirmedPreChecks === true) &&
     (value.parameters === undefined ||
       (isRecord(value.parameters) && hasOnlyKeys(value.parameters, ['targetSku']) && isBoundedString(value.parameters.targetSku, 500)))
   );

@@ -183,6 +183,8 @@ export interface RecommendationActionRequiredPermissions {
 
 export interface RecommendationActionDefinition {
   verified: boolean;
+  /** The cleanup action passed its scoped before-state audit and deletion labs. */
+  cleanupAuditVersion?: string;
   actionDefinitionId?: string;
   /**
    * Fix type of the executable action, copied from its action definition by the engine.
@@ -877,6 +879,11 @@ export interface RecommendationActionSelection {
    * affected resources; the API refuses the run when the affected set has changed since that check.
    */
   reviewedTargets?: string;
+  /**
+   * The person confirmed the fix's human pre-checks (for example licence eligibility) for exactly the resources in this
+   * request or schedule. Required to run a fix that lists pre-checks.
+   */
+  confirmedPreChecks?: true;
 }
 
 export type RecommendationActionExecutionTarget =

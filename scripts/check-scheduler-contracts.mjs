@@ -72,11 +72,22 @@ const actionSelection = {
   actionVersion: 'action-1',
   parameters: { targetSku: 'Standard_D4as_v5' },
   acknowledgeNoRollback: true,
+  confirmedPreChecks: true,
 };
 assert.equal(scheduler.isRecommendationActionScheduleWriteRequest({ ...writeRequest, actionSelection }), true);
+assert.equal(scheduler.isScheduleMutationRequest({ definition: { ...writeRequest, actionSelection } }), true);
+assert.equal(
+  scheduler.isSchedulerControlRequestMessageV1({
+    ...schedulerControlRequest,
+    command: { ...schedulerControlRequest.command, definition: { ...writeRequest, actionSelection } },
+  }),
+  true
+);
 for (const invalid of [
   { ...actionSelection, actionVersion: '' },
   { ...actionSelection, acknowledgeNoRollback: false },
+  { ...actionSelection, confirmedPreChecks: false },
+  { ...actionSelection, confirmedPreChecks: 'true' },
   { ...actionSelection, parameters: { targetSku: 'Standard_D4as_v5', requiredPermissions: [] } },
 ]) {
   assert.equal(scheduler.isRecommendationActionScheduleWriteRequest({ ...writeRequest, actionSelection: invalid }), false);
