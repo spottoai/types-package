@@ -886,6 +886,55 @@ export interface RecommendationActionSelection {
   confirmedPreChecks?: true;
 }
 
+/** The VM incarnation and starting size the API reviewed before it offered target sizes. */
+export interface ReviewedVmResize {
+  /** Azure `properties.vmId`, which changes when the VM is recreated under the same resource ID. */
+  vmId: string;
+  currentSku: string;
+}
+
+/** The managed disk incarnation and starting type the API reviewed before it offered target types. */
+export interface ReviewedDiskSku {
+  /** Azure `properties.uniqueId`, which changes when the disk is recreated under the same resource ID. */
+  diskId: string;
+  currentSku: string;
+}
+
+/**
+ * The verified action the API approved for a queued run, carried to the engine on the action request. The API derives it
+ * after authorization and clients never send it: the engine refuses a SKU change whose live resource no longer matches
+ * the reviewed incarnation and starting SKU.
+ */
+export interface ApprovedRecommendationAction extends RecommendationActionSelection {
+  reviewedVmResize?: ReviewedVmResize;
+  reviewedDiskSku?: ReviewedDiskSku;
+}
+
+/** Asks which sizes or types one resource can change to. The route supplies company and provider. */
+export interface RecommendationFixOptionsRequest {
+  recommendationId: string;
+  providerScopeId: string;
+  resourceId: string;
+}
+
+/**
+ * The sizes or types one resource can change to, and whether the fix can run now. `manual` offers no fix, `needsAccess`
+ * needs the fix type allowed or its role granted, and `needsCheck` could not confirm the permissions but may still run.
+ */
+export type RecommendationFixOptionsResponse = {
+  targetSkus: string[];
+  cloudAccountId?: string;
+} & (
+  | { state: Extract<RecommendationFixState, 'manual' | 'needsAccess'> }
+  | {
+      state: Extract<RecommendationFixState, 'ready' | 'needsCheck'>;
+      /** Send back unchanged in the implement request. The version may also bind the reviewed resource and starting SKU. */
+      actionSelection: Pick<RecommendationActionSelection, 'actionId' | 'actionVersion'>;
+      /** The fix's pre-checks, which the person confirms for this resource before the change runs. */
+      humanPreChecks?: RecommendationActionCheck[];
+    }
+);
+
 export type RecommendationActionExecutionTarget =
   | { scope: 'resource'; providerScopeId: string; resourceId: string }
   | { scope: 'providerScope'; providerScopeId: string; targetSelection: 'selectedResources'; resourceIds: [string, ...string[]] }

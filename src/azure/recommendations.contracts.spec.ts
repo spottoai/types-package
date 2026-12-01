@@ -1,4 +1,5 @@
 import type {
+  ApprovedRecommendationAction,
   HddOsRetirementRenderStrategyPayload,
   Recommendation,
   RecommendationActionRequest,
@@ -7,6 +8,9 @@ import type {
   RecommendationActionMetadata,
   RecommendationActionFixType,
   RecommendationActionRequiredPermissions,
+  RecommendationActionSelection,
+  RecommendationFixOptionsRequest,
+  RecommendationFixOptionsResponse,
   RecommendationEvidenceHint,
   RecommendationEffortEstimates,
   RecommendationMetricEvidenceHint,
@@ -32,6 +36,60 @@ void executeWithSample;
 
 const needsCheck: RecommendationFixReadiness = { state: 'needsCheck', reason: 'missingFixType' };
 void needsCheck;
+
+const approvedDiskChange: ApprovedRecommendationAction = {
+  actionId: 'compute-disks_change-sku',
+  actionVersion: 'action-1',
+  parameters: { targetSku: 'StandardSSD_LRS' },
+  reviewedDiskSku: { diskId: 'disk-guid', currentSku: 'Premium_LRS' },
+};
+void approvedDiskChange;
+
+const approvedResize: ApprovedRecommendationAction = {
+  actionId: 'compute-virtualmachines_resize',
+  actionVersion: 'action-1',
+  reviewedVmResize: { vmId: 'vm-guid', currentSku: 'Standard_D4s_v5' },
+};
+void approvedResize;
+
+const clientSelection: RecommendationActionSelection = {
+  actionId: 'compute-virtualmachines_resize',
+  actionVersion: 'action-1',
+  // @ts-expect-error A client selection never carries the server-reviewed SKU baseline.
+  reviewedVmResize: { vmId: 'vm-guid', currentSku: 'Standard_D4s_v5' },
+};
+void clientSelection;
+
+const fixOptionsRequest: RecommendationFixOptionsRequest = {
+  recommendationId: 'compute-disks_change-sku',
+  providerScopeId: 'subscription-1',
+  resourceId: '/subscriptions/subscription-1/resourceGroups/rg/providers/Microsoft.Compute/disks/disk-1',
+};
+void fixOptionsRequest;
+
+const readyFixOptions: RecommendationFixOptionsResponse = {
+  state: 'ready',
+  targetSkus: ['StandardSSD_LRS'],
+  cloudAccountId: 'cloud-account-1',
+  actionSelection: { actionId: 'compute-disks_change-sku', actionVersion: 'review-1' },
+  humanPreChecks: [{ label: 'Workload', description: 'The disk is not needed at Premium performance.' }],
+};
+void readyFixOptions;
+
+const manualFixOptions: RecommendationFixOptionsResponse = { state: 'manual', targetSkus: [] };
+void manualFixOptions;
+
+const needsAccessWithAction: RecommendationFixOptionsResponse = {
+  state: 'needsAccess',
+  targetSkus: ['StandardSSD_LRS'],
+  // @ts-expect-error A fix that cannot run offers no action to send back.
+  actionSelection: { actionId: 'compute-disks_change-sku', actionVersion: 'review-1' },
+};
+void needsAccessWithAction;
+
+// @ts-expect-error One resource has one state; mixed applies only to aggregate readiness.
+const mixedFixOptions: RecommendationFixOptionsResponse = { state: 'mixed', targetSkus: [] };
+void mixedFixOptions;
 
 const effortEstimates: RecommendationEffortEstimates = {
   profiles: {
