@@ -690,6 +690,18 @@ export interface RecommendationResource {
   currencySymbol?: string;
   relationship?: ResourceRelationship;
   associations?: RecommendationResourceAssociation[];
+  /**
+   * Present when the recommendation's single-click fix cannot change this resource, for example an unattached disk
+   * already on Standard HDD for the move-to-Standard-HDD fix. The resource still shows the recommendation's manual
+   * guidance; it is left out of fix targets.
+   */
+  fixUnavailable?: RecommendationResourceFixUnavailable;
+}
+
+/** Why a recommendation's single-click fix is not offered for one affected resource. */
+export interface RecommendationResourceFixUnavailable {
+  /** `alreadyInTargetState`: the fix's own target-state rules already hold on the scanned resource. */
+  reason: 'alreadyInTargetState';
 }
 
 export interface RecommendationsView extends AzurePortalVersionedArtifact {
