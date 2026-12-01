@@ -1046,6 +1046,8 @@ export interface SingleClickFixAuditRecord {
   targetCount?: number;
   actorUserId?: string;
   actorDisplayName?: string;
+  /** The requester's optional note explaining why the fix (or undo) was run. Plain text, at most 1,000 characters. */
+  reason?: string;
   requestedAt: string;
   startedAt: string;
   completedAt?: string;
