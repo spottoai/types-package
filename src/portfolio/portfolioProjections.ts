@@ -1,5 +1,6 @@
 import type {
   PortfolioBudgetRow,
+  PortfolioBudgetSummary,
   PortfolioDataCoverage,
   PortfolioDataStatus,
   PortfolioAttentionSummary,
@@ -339,6 +340,11 @@ export interface PortfolioOperationsCompanyContribution {
   expiries: PortfolioExpiryRow[];
   attention: PortfolioAttentionItem[];
   budgetRetention?: PortfolioRetainedSectionMetadata;
+  /** Account-scoped AWS counts before row retention, used to remove expired native evidence. */
+  awsBudgetEvidence?: {
+    otherCoverage: PortfolioDataStatus;
+    accounts: Array<PortfolioBudgetSummary & { subscriptionId: string; expiresAt: string }>;
+  };
   expiryRetention?: PortfolioRetainedSectionMetadata;
   attentionRetention?: PortfolioRetainedSectionMetadata;
   attentionSummary?: PortfolioAttentionSummary;

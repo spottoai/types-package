@@ -22,7 +22,7 @@ export type AwsConnectWarning =
  */
 export type AwsConnectExportUnsupportedReason = 'format' | 'table' | 'granularity' | 'resources' | 'columns' | 'unreadable';
 
-/** CUR 2.0 `TIME_GRANULARITY`. DAILY is preferred, HOURLY works, MONTHLY is not supported. */
+/** AWS billing report granularity. DAILY and HOURLY can be connected. */
 export type AwsConnectExportTimeGranularity = 'HOURLY' | 'DAILY' | 'MONTHLY';
 
 /** Supported but incomplete: `amortization-columns` means reservation or Savings Plans effective cost is missing. */
@@ -87,6 +87,17 @@ export interface AwsConnectExport {
   warnings?: AwsConnectExportWarning[];
 }
 
+/** A legacy Cost and Usage Report in the connected AWS account. */
+export interface AwsConnectLegacyReport {
+  reportName: string;
+  destination?: AwsConnectExportDestination;
+  /** Primary-view daily or hourly Parquet or GZIP CSV with resource IDs and a supported destination. */
+  supported: boolean;
+  unsupportedReason?: AwsConnectExportUnsupportedReason | 'name';
+  timeGranularity?: AwsConnectExportTimeGranularity;
+  includesResourceIds?: boolean;
+}
+
 /**
  * The role isn't there yet: no registration has arrived (and no `accountId` was given), or AssumeRole
  * was denied or the role was not found.
@@ -109,6 +120,10 @@ export interface AwsConnectCheckConnectedResponse {
   accounts: AwsConnectOrganizationAccount[];
   accountsTruncated: boolean;
   exports: AwsConnectExport[];
+  /** Legacy reports discovered through the connected billing-definition role. */
+  legacyReports?: AwsConnectLegacyReport[];
+  /** An independent legacy definition read can fail while the CUR 2.0 results are available. */
+  legacyReportDiscovery?: 'access-denied' | 'unavailable';
   /** For example 'organizations-access-denied' or 'exports-access-denied' (see AwsConnectWarning). */
   warnings: string[];
 }
