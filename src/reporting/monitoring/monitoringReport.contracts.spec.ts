@@ -1,38 +1,38 @@
 import {
-  isMonitoringReportEvidenceV1,
-  isMonitoringReportResponseV1,
-  isMonitoringLiveOpenAlertsResponseV1,
-  type MonitoringLiveOpenAlertsResponseV1,
-  type MonitoringReportObservedOpenAlertsV1,
-  type MonitoringReportRuleSignalV1,
-  type MonitoringReportTopologyEdgeV1,
-  type MonitoringReportTopologyNodeV1,
-  type MonitoringReportAlertActivityV1,
-  type MonitoringReportCostV1,
-  type MonitoringReportEvidenceV1,
-  type MonitoringReportResponseV1,
-  type MonitoringReportRoutingV1,
+  isMonitoringReportEvidence,
+  isMonitoringReportResponse,
+  isMonitoringLiveOpenAlertsResponse,
+  type MonitoringLiveOpenAlertsResponse,
+  type MonitoringReportObservedOpenAlerts,
+  type MonitoringReportRuleSignal,
+  type MonitoringReportTopologyEdge,
+  type MonitoringReportTopologyNode,
+  type MonitoringReportAlertActivity,
+  type MonitoringReportCost,
+  type MonitoringReportEvidence,
+  type MonitoringReportResponse,
+  type MonitoringReportRouting,
 } from '../../index';
 
 declare const received: unknown;
 
-if (isMonitoringReportEvidenceV1(received)) {
-  const report: MonitoringReportEvidenceV1 = received;
+if (isMonitoringReportEvidence(received)) {
+  const report: MonitoringReportEvidence = received;
   void report;
 }
 
-if (isMonitoringReportResponseV1(received)) {
-  const report: MonitoringReportResponseV1 = received;
+if (isMonitoringReportResponse(received)) {
+  const report: MonitoringReportResponse = received;
   void report;
 }
 
 // @ts-expect-error A disabled collection does not establish a fire count.
-const disabled: MonitoringReportAlertActivityV1 = { state: 'disabled', firedCount: 0 };
+const disabled: MonitoringReportAlertActivity = { state: 'disabled', firedCount: 0 };
 
 // @ts-expect-error A destination reference is not proof of delivery.
-const routing: MonitoringReportRoutingV1 = { state: 'referenced', suppression: 'unknown', delivery: { state: 'verified' } };
+const routing: MonitoringReportRouting = { state: 'referenced', suppression: 'unknown', delivery: { state: 'verified' } };
 
-const unknownPrice: MonitoringReportCostV1 = {
+const unknownPrice: MonitoringReportCost = {
   id: 'unknown-ingestion',
   window: { fromInclusive: '2026-11-01T00:00:00.000Z', throughExclusive: '2026-12-01T00:00:00.000Z' },
   component: 'ingestion',
@@ -47,7 +47,7 @@ void disabled;
 void routing;
 void unknownPrice;
 
-const signal: MonitoringReportRuleSignalV1 = {
+const signal: MonitoringReportRuleSignal = {
   kind: 'log-search',
   tables: ['Heartbeat'],
   // @ts-expect-error Query text has no field in the contract.
@@ -55,28 +55,28 @@ const signal: MonitoringReportRuleSignalV1 = {
 };
 
 // @ts-expect-error An inferred edge needs a supported edge kind.
-const edge: MonitoringReportTopologyEdgeV1 = { id: 'e', kind: 'pages', from: 'a', to: 'b', evidence: 'inferred', source: 'telemetry' };
+const edge: MonitoringReportTopologyEdge = { id: 'e', kind: 'pages', from: 'a', to: 'b', evidence: 'inferred', source: 'telemetry' };
 
 // @ts-expect-error A resource node must state the coverage of its path.
-const resourceWithoutPath: MonitoringReportTopologyNodeV1 = { id: 'r', kind: 'resource', label: 'VM' };
+const resourceWithoutPath: MonitoringReportTopologyNode = { id: 'r', kind: 'resource', label: 'VM' };
 
 // @ts-expect-error A route node must state whether the destination was resolved.
-const groupWithoutRouting: MonitoringReportTopologyNodeV1 = { id: 'g', kind: 'action-group', label: 'Action group' };
+const groupWithoutRouting: MonitoringReportTopologyNode = { id: 'g', kind: 'action-group', label: 'Action group' };
 
 declare const live: unknown;
-if (isMonitoringLiveOpenAlertsResponseV1(live)) {
-  const response: MonitoringLiveOpenAlertsResponseV1 = live;
+if (isMonitoringLiveOpenAlertsResponse(live)) {
+  const response: MonitoringLiveOpenAlertsResponse = live;
   void response;
 }
 
-declare const alertObservation: MonitoringReportObservedOpenAlertsV1;
-declare const alertRead: Pick<MonitoringLiveOpenAlertsResponseV1, 'schemaVersion' | 'companyId' | 'scope' | 'window'>;
+declare const alertObservation: MonitoringReportObservedOpenAlerts;
+declare const alertRead: Pick<MonitoringLiveOpenAlertsResponse, 'schemaVersion' | 'companyId' | 'scope' | 'window'>;
 
 // @ts-expect-error Scan fallback requires a reason for the failed live read.
-const fallbackWithoutReason: MonitoringLiveOpenAlertsResponseV1 = { ...alertRead, origin: 'scan', openAlerts: alertObservation };
+const fallbackWithoutReason: MonitoringLiveOpenAlertsResponse = { ...alertRead, origin: 'scan', openAlerts: alertObservation };
 
 // @ts-expect-error An unavailable response cannot carry observed counts.
-const unavailableWithObservation: MonitoringLiveOpenAlertsResponseV1 = {
+const unavailableWithObservation: MonitoringLiveOpenAlertsResponse = {
   ...alertRead,
   origin: 'unavailable',
   fallbackReason: 'unavailable',

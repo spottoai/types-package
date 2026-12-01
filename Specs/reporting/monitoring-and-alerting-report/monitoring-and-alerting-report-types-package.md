@@ -13,11 +13,11 @@ subscription.
 
 ## Evidence and response
 
-- `MonitoringReportEvidenceV1` binds a company's subscription report to an
+- `MonitoringReportEvidence` binds a company's subscription report to an
   immutable artifact generation and requested UTC window. Supply the
-  independently verified binding to `isMonitoringReportEvidenceV1` on
+  independently verified binding to `isMonitoringReportEvidence` on
   storage reads. The guard verifies shape and identity against that binding.
-- `MonitoringReportResponseV1` returns a bounded batch of authorized
+- `MonitoringReportResponse` returns a bounded batch of authorized
   subscriptions over one UTC window. Each available result carries its
   generation and report data. An unavailable result carries a reason.
   Verify company and subscription authority before assembly and before
@@ -40,13 +40,24 @@ subscription.
   period and minor-unit scale. Scenarios carry a range and precise meter
   rates, quantities and observation time. Unavailable amounts carry a reason.
 
-## Map, rule inventory and open alerts
+## Conditions, map, rule inventory and open alerts
 
 These optional version-one sections support the
 [monitoring map](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md#monitoring-map-and-current-state)
 and are designed in the
 [Azure solution](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report-azure.md#monitoring-map-rule-inventory-and-open-alerts).
 
+- `conditions`: one row per assessed baseline condition. Each row carries
+  the condition ID, title, rule family, the resource types or subscription
+  it applies to, what it detects, why it matters, default criticality and
+  severity, an optional recommended signal and its catalogue reference
+  within the report's baseline version. The recommended signal uses the
+  same display-safe summary as collected rules. Metric criteria can carry
+  Azure's greater-or-less dynamic comparison. Activity Log signals can
+  carry a Service Health incident type filter alongside the category.
+  When the list is complete,
+  every finding, matched condition and setting comparison resolves to a row.
+  The catalogue reference is an ID, not a URL.
 - `rules`: bounded rows with stable ID, display name, family, enabled
   state, severity, a structured signal summary, resolved target references
   or a scope description, action group references, matched condition IDs
@@ -127,12 +138,12 @@ URLs have no fields in these contracts.
 
 ## Verification
 
-The [configuration-only example](../../../examples/monitoring-report-evidence-v1.json)
+The [configuration-only example](../../../examples/monitoring-report-evidence.json)
 includes inventory-only log rules, unverified delivery, historical disabled
 history and a retail estimate. `npm run build` compiles the types for package
 consumers. `npm run check:monitoring-report-contracts` exercises real root
 exports in ESM and CommonJS, including stale history, empty observations,
 generation mismatch, private fields and monetary evidence. It also covers the map,
-rule inventory and open-alert sections: inventory-only limits, query-text
+condition, map, rule inventory and open-alert sections: condition references, inventory-only limits, query-text
 rejection, edge direction and evidence, denied sources, unresolved rule
 references and the live response fallback.

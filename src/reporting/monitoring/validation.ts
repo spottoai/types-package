@@ -26,39 +26,40 @@ import {
   MONITORING_REPORT_TOPOLOGY_EDGE_KINDS,
   MONITORING_REPORT_TOPOLOGY_NODE_KINDS,
   MONITORING_REPORT_UNOBSERVED_STATES,
-  type MonitoringReportActionV1,
-  type MonitoringReportAlertActivityV1,
-  type MonitoringReportAlertGroupV1,
-  type MonitoringReportChangeAssociationV1,
-  type MonitoringReportCostV1,
-  type MonitoringReportConfigurationSourceV1,
-  type MonitoringReportEvidenceBindingV1,
-  type MonitoringReportEvidenceRefV1,
-  type MonitoringReportEvidenceV1,
-  type MonitoringReportFindingV1,
-  type MonitoringReportMetricCriterionV1,
-  type MonitoringReportMetricDimensionV1,
-  type MonitoringLiveOpenAlertsResponseV1,
-  type MonitoringReportOpenAlertV1,
-  type MonitoringReportOpenAlertsV1,
-  type MonitoringReportRuleFamilyV1,
-  type MonitoringReportRuleScopeV1,
-  type MonitoringReportRuleSignalV1,
-  type MonitoringReportRuleV1,
-  type MonitoringReportSettingComparisonV1,
-  type MonitoringReportTopologyEdgeKindV1,
-  type MonitoringReportTopologyEdgeV1,
-  type MonitoringReportTopologyNodeKindV1,
-  type MonitoringReportTopologyNodeV1,
-  type MonitoringReportTopologyV1,
-  type MonitoringReportObservedCoverageV1,
-  type MonitoringReportResponseV1,
-  type MonitoringReportRuleInventoryV1,
-  type MonitoringReportScopeDataV1,
-  type MonitoringReportScopeV1,
-  type MonitoringReportSourceCoverageV1,
-  type MonitoringReportTargetV1,
-  type MonitoringReportWindowV1,
+  type MonitoringReportAction,
+  type MonitoringReportAlertActivity,
+  type MonitoringReportAlertGroup,
+  type MonitoringReportChangeAssociation,
+  type MonitoringReportCondition,
+  type MonitoringReportCost,
+  type MonitoringReportConfigurationSource,
+  type MonitoringReportEvidenceBinding,
+  type MonitoringReportEvidenceRef,
+  type MonitoringReportEvidence,
+  type MonitoringReportFinding,
+  type MonitoringReportMetricCriterion,
+  type MonitoringReportMetricDimension,
+  type MonitoringLiveOpenAlertsResponse,
+  type MonitoringReportOpenAlert,
+  type MonitoringReportOpenAlerts,
+  type MonitoringReportRuleFamily,
+  type MonitoringReportRuleScope,
+  type MonitoringReportRuleSignal,
+  type MonitoringReportRule,
+  type MonitoringReportSettingComparison,
+  type MonitoringReportTopologyEdgeKind,
+  type MonitoringReportTopologyEdge,
+  type MonitoringReportTopologyNodeKind,
+  type MonitoringReportTopologyNode,
+  type MonitoringReportTopology,
+  type MonitoringReportObservedCoverage,
+  type MonitoringReportResponse,
+  type MonitoringReportRuleInventory,
+  type MonitoringReportScopeData,
+  type MonitoringReportScope,
+  type MonitoringReportSourceCoverage,
+  type MonitoringReportTarget,
+  type MonitoringReportWindow,
 } from './contracts';
 
 const LIMITS = MONITORING_REPORT_LIMITS;
@@ -78,22 +79,22 @@ const isExplanation = (value: unknown): value is string => isBoundedPlainText(va
 const isOptional = <T>(value: unknown, validate: (value: unknown) => value is T): value is T | undefined => value === undefined || validate(value);
 const isUnique = <T, K>(values: readonly T[], key: (value: T) => K): boolean => new Set(values.map(key)).size === values.length;
 
-const isWindow = (value: unknown): value is MonitoringReportWindowV1 =>
+const isWindow = (value: unknown): value is MonitoringReportWindow =>
   hasShape(value, ['fromInclusive', 'throughExclusive']) &&
   isIsoUtcTimestamp(value.fromInclusive) &&
   isIsoUtcTimestamp(value.throughExclusive) &&
   value.fromInclusive < value.throughExclusive;
 
-const isHistoryWindow = (value: unknown): value is MonitoringReportWindowV1 =>
+const isHistoryWindow = (value: unknown): value is MonitoringReportWindow =>
   isWindow(value) && Date.parse(value.throughExclusive) - Date.parse(value.fromInclusive) <= MAX_HISTORY_MS;
 
-const isScope = (value: unknown): value is MonitoringReportScopeV1 =>
+const isScope = (value: unknown): value is MonitoringReportScope =>
   hasShape(value, ['providerName', 'providerScopeId']) && value.providerName === ProviderName.Azure && isReportGuid(value.providerScopeId);
 
-const isGeneration = (value: unknown): value is MonitoringReportEvidenceBindingV1['artifactGeneration'] =>
+const isGeneration = (value: unknown): value is MonitoringReportEvidenceBinding['artifactGeneration'] =>
   hasShape(value, ['runId', 'generatedAt']) && isId(value.runId) && isIsoUtcTimestamp(value.generatedAt);
 
-function isObservedCoverage(value: JsonRecord): value is JsonRecord & MonitoringReportObservedCoverageV1 {
+function isObservedCoverage(value: JsonRecord): value is JsonRecord & MonitoringReportObservedCoverage {
   if (!isId(value.generationId) || !isIsoUtcTimestamp(value.observedAtUtc) || !isOptional(value.observedWindow, isWindow)) return false;
   if (value.observedWindow && value.observedWindow.throughExclusive > value.observedAtUtc) return false;
   if (value.state === 'complete') return !Object.prototype.hasOwnProperty.call(value, 'reason');
@@ -101,7 +102,7 @@ function isObservedCoverage(value: JsonRecord): value is JsonRecord & Monitoring
   return value.state === 'stale' && value.reason === 'previous-observation';
 }
 
-function isSourceCoverage(value: unknown): value is MonitoringReportSourceCoverageV1 {
+function isSourceCoverage(value: unknown): value is MonitoringReportSourceCoverage {
   if (
     !hasShape(value, ['source', 'coverage'], ['requestedWindow']) ||
     !isOneOf(value.source, MONITORING_REPORT_CONFIGURATION_SOURCES) ||
@@ -118,11 +119,11 @@ function isSourceCoverage(value: unknown): value is MonitoringReportSourceCovera
   );
 }
 
-function coversWindow(observed: MonitoringReportWindowV1 | undefined, requested: MonitoringReportWindowV1): boolean {
+function coversWindow(observed: MonitoringReportWindow | undefined, requested: MonitoringReportWindow): boolean {
   return !!observed && observed.fromInclusive <= requested.fromInclusive && observed.throughExclusive >= requested.throughExclusive;
 }
 
-function isRuleInventory(value: unknown): value is MonitoringReportRuleInventoryV1 {
+function isRuleInventory(value: unknown): value is MonitoringReportRuleInventory {
   if (
     !hasShape(value, ['family'], ['inventoryCount', 'definitions']) ||
     !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
@@ -140,12 +141,12 @@ function isRuleInventory(value: unknown): value is MonitoringReportRuleInventory
   );
 }
 
-const isEvidenceRef = (value: unknown): value is MonitoringReportEvidenceRefV1 =>
+const isEvidenceRef = (value: unknown): value is MonitoringReportEvidenceRef =>
   hasShape(value, ['source', 'evidenceId']) &&
   (value.source === 'alert-instances' || isOneOf(value.source, MONITORING_REPORT_CONFIGURATION_SOURCES)) &&
   isId(value.evidenceId);
 
-function isEvidence(value: unknown, minimum = 1): value is MonitoringReportEvidenceRefV1[] {
+function isEvidence(value: unknown, minimum = 1): value is MonitoringReportEvidenceRef[] {
   return (
     Array.isArray(value) &&
     value.length >= minimum &&
@@ -156,10 +157,10 @@ function isEvidence(value: unknown, minimum = 1): value is MonitoringReportEvide
   );
 }
 
-const isTarget = (value: unknown): value is MonitoringReportTargetV1 =>
+const isTarget = (value: unknown): value is MonitoringReportTarget =>
   hasShape(value, ['kind', 'id', 'label']) && isOneOf(value.kind, ['subscription', 'workload', 'resource']) && isId(value.id) && isLabel(value.label);
 
-function isFinding(value: unknown): value is MonitoringReportFindingV1 {
+function isFinding(value: unknown): value is MonitoringReportFinding {
   const keys = ['id', 'conditionId', 'title', 'target', 'criticality', 'environment', 'rule', 'telemetry', 'routing', 'evidence'];
   if (!hasShape(value, keys, ['responseContext']) || !isId(value.id) || !isId(value.conditionId) || !isLabel(value.title) || !isTarget(value.target))
     return false;
@@ -237,7 +238,7 @@ function isResponseContext(value: unknown): boolean {
   );
 }
 
-function isAction(value: unknown): value is MonitoringReportActionV1 {
+function isAction(value: unknown): value is MonitoringReportAction {
   return (
     hasShape(value, ['id', 'target', 'kind', 'priority', 'title', 'reason', 'verification', 'evidence'], ['suggestedOwner', 'findingId']) &&
     isId(value.id) &&
@@ -284,7 +285,7 @@ function isConditionCounts(value: unknown): boolean {
   );
 }
 
-function isActivity(value: unknown, requestedWindow: MonitoringReportWindowV1): value is MonitoringReportAlertActivityV1 {
+function isActivity(value: unknown, requestedWindow: MonitoringReportWindow): value is MonitoringReportAlertActivity {
   if (hasShape(value, ['state']) && isOneOf(value.state, MONITORING_REPORT_UNOBSERVED_STATES)) return true;
   const required = [
     'state',
@@ -322,8 +323,8 @@ function isActivity(value: unknown, requestedWindow: MonitoringReportWindowV1): 
   );
 }
 
-function isChangeAssociations(value: unknown, requested: MonitoringReportWindowV1, observed: MonitoringReportWindowV1): boolean {
-  const isAssociation = (row: unknown): row is MonitoringReportChangeAssociationV1 => {
+function isChangeAssociations(value: unknown, requested: MonitoringReportWindow, observed: MonitoringReportWindow): boolean {
+  const isAssociation = (row: unknown): row is MonitoringReportChangeAssociation => {
     if (
       !hasShape(row, ['id', 'target', 'firedAtUtc', 'classification', 'evidence'], ['changeAtUtc']) ||
       !isId(row.id) ||
@@ -360,12 +361,7 @@ function isResolution(value: unknown, firedCount: number): boolean {
   );
 }
 
-function isActivityBreakdowns(
-  value: JsonRecord,
-  requested: MonitoringReportWindowV1,
-  observed: MonitoringReportWindowV1,
-  firedCount: number
-): boolean {
+function isActivityBreakdowns(value: JsonRecord, requested: MonitoringReportWindow, observed: MonitoringReportWindow, firedCount: number): boolean {
   const start = requested.fromInclusive < observed.fromInclusive ? observed.fromInclusive : requested.fromInclusive;
   const end = requested.throughExclusive > observed.throughExclusive ? observed.throughExclusive : requested.throughExclusive;
   const { byDay, bySeverity } = value;
@@ -400,7 +396,7 @@ function isActivityBreakdowns(
 }
 
 function isActivityGroups(value: unknown, groupedFireCount: number): boolean {
-  const isGroup = (row: unknown): row is MonitoringReportAlertGroupV1 =>
+  const isGroup = (row: unknown): row is MonitoringReportAlertGroup =>
     hasShape(row, ['ruleId', 'target', 'firedCount']) && isId(row.ruleId) && isTarget(row.target) && isCount(row.firedCount) && row.firedCount > 0;
   if (!isRows(value, LIMITS.ruleTargetGroups, isGroup)) return false;
   const shownFires = value.rows.reduce((total, row) => total + row.firedCount, 0);
@@ -412,7 +408,7 @@ function isActivityGroups(value: unknown, groupedFireCount: number): boolean {
   );
 }
 
-function isCost(value: unknown): value is MonitoringReportCostV1 {
+function isCost(value: unknown): value is MonitoringReportCost {
   if (!isPlainRecord(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const base = ['id', 'component', 'window', 'kind', 'status'];
   if (
@@ -518,14 +514,14 @@ const isThreshold = (value: unknown): boolean =>
   (hasShape(value, ['type', 'value']) && value.type === 'static' && isFiniteNumber(value.value)) ||
   (hasShape(value, ['type', 'sensitivity']) && value.type === 'dynamic' && isOneOf(value.sensitivity, ['low', 'medium', 'high']));
 
-const SIGNAL_KIND_BY_FAMILY: Record<MonitoringReportRuleFamilyV1, MonitoringReportRuleSignalV1['kind']> = {
+const SIGNAL_KIND_BY_FAMILY: Record<MonitoringReportRuleFamily, MonitoringReportRuleSignal['kind']> = {
   'metric-rules': 'metric',
   'log-search-rules': 'log-search',
   'activity-log-rules': 'activity-log',
   'smart-detectors': 'smart-detector',
 };
 
-function isMetricDimension(value: unknown): value is MonitoringReportMetricDimensionV1 {
+function isMetricDimension(value: unknown): value is MonitoringReportMetricDimension {
   return (
     hasShape(value, ['name', 'operator', 'values']) &&
     isLabel(value.name) &&
@@ -536,7 +532,7 @@ function isMetricDimension(value: unknown): value is MonitoringReportMetricDimen
   );
 }
 
-function isMetricCriterion(value: unknown): value is MonitoringReportMetricCriterionV1 {
+function isMetricCriterion(value: unknown): value is MonitoringReportMetricCriterion {
   return (
     hasShape(value, ['metricName'], ['metricNamespace', 'aggregation', 'operator', 'threshold', 'failingPeriods', 'dimensions']) &&
     isLabel(value.metricName) &&
@@ -550,7 +546,7 @@ function isMetricCriterion(value: unknown): value is MonitoringReportMetricCrite
   );
 }
 
-function isRuleSignal(value: unknown): value is MonitoringReportRuleSignalV1 {
+function isRuleSignal(value: unknown): value is MonitoringReportRuleSignal {
   if (!isPlainRecord(value)) return false;
   const timing = ['windowSeconds', 'frequencySeconds', 'failingPeriods'];
   const validTiming =
@@ -570,11 +566,13 @@ function isRuleSignal(value: unknown): value is MonitoringReportRuleSignalV1 {
       isList(value.tables, LIMITS.logTables, (table): table is string => typeof table === 'string' && LOG_TABLE.test(table)) &&
       validTiming
     );
-  if (value.kind === 'activity-log') return hasShape(value, ['kind', 'category']) && isLabel(value.category);
+  if (value.kind === 'activity-log') {
+    return hasShape(value, ['kind', 'category'], ['incidentType']) && isLabel(value.category) && isOptional(value.incidentType, isLabel);
+  }
   return value.kind === 'smart-detector' && hasShape(value, ['kind', 'detector']) && isLabel(value.detector);
 }
 
-function isRuleScope(value: unknown): value is MonitoringReportRuleScopeV1 {
+function isRuleScope(value: unknown): value is MonitoringReportRuleScope {
   if (hasShape(value, ['kind']) && value.kind === 'unknown') return true;
   if (hasShape(value, ['kind', 'target'])) return isOneOf(value.kind, ['resource-group', 'subscription', 'workspace']) && isTarget(value.target);
   return (
@@ -586,8 +584,8 @@ function isRuleScope(value: unknown): value is MonitoringReportRuleScopeV1 {
   );
 }
 
-function isSettingComparison(value: unknown): value is MonitoringReportSettingComparisonV1 {
-  const isRow = (row: unknown): row is MonitoringReportSettingComparisonV1['rows'][number] =>
+function isSettingComparison(value: unknown): value is MonitoringReportSettingComparison {
+  const isRow = (row: unknown): row is MonitoringReportSettingComparison['rows'][number] =>
     hasShape(row, ['setting', 'current', 'reference']) &&
     isOneOf(row.setting, MONITORING_REPORT_COMPARED_SETTINGS) &&
     isLabel(row.current) &&
@@ -601,7 +599,7 @@ function isSettingComparison(value: unknown): value is MonitoringReportSettingCo
   );
 }
 
-function isRule(value: unknown): value is MonitoringReportRuleV1 {
+function isRule(value: unknown): value is MonitoringReportRule {
   const required = ['id', 'name', 'family', 'state', 'detail', 'scope', 'actionGroupIds', 'matchedConditionIds', 'evidence'];
   if (
     !hasShape(value, required, ['severity', 'signal', 'settingComparisons', 'activity']) ||
@@ -647,7 +645,34 @@ function isRule(value: unknown): value is MonitoringReportRuleV1 {
   );
 }
 
-function isOpenAlert(value: unknown): value is MonitoringReportOpenAlertV1 {
+function isCondition(value: unknown): value is MonitoringReportCondition {
+  if (
+    !hasShape(
+      value,
+      ['id', 'title', 'family', 'appliesTo', 'detects', 'importance', 'defaultCriticality', 'defaultSeverity', 'reference'],
+      ['recommended']
+    ) ||
+    !isId(value.id) ||
+    !isLabel(value.title) ||
+    !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
+    !isExplanation(value.detects) ||
+    !isExplanation(value.importance) ||
+    !isOneOf(value.defaultCriticality, ['critical', 'non-critical']) ||
+    !isOneOf(value.defaultSeverity, MONITORING_REPORT_SEVERITIES) ||
+    value.defaultSeverity === 'unknown' ||
+    !(hasShape(value.reference, ['catalog', 'id']) && isOneOf(value.reference.catalog, ['amba', 'spotto']) && isId(value.reference.id))
+  )
+    return false;
+  const { appliesTo, recommended, family } = value;
+  const validScope =
+    (hasShape(appliesTo, ['kind']) && appliesTo.kind === 'subscription') ||
+    (hasShape(appliesTo, ['kind', 'resourceTypes']) &&
+      appliesTo.kind === 'resource-types' &&
+      isList(appliesTo.resourceTypes, LIMITS.conditionResourceTypes, isResourceType, 1));
+  return validScope && (recommended === undefined || (isRuleSignal(recommended) && recommended.kind === SIGNAL_KIND_BY_FAMILY[family]));
+}
+
+function isOpenAlert(value: unknown): value is MonitoringReportOpenAlert {
   return (
     hasShape(
       value,
@@ -669,7 +694,7 @@ function isOpenAlert(value: unknown): value is MonitoringReportOpenAlertV1 {
   );
 }
 
-function isOpenAlerts(value: unknown, requestedWindow: MonitoringReportWindowV1, scanFallback = false): value is MonitoringReportOpenAlertsV1 {
+function isOpenAlerts(value: unknown, requestedWindow: MonitoringReportWindow, scanFallback = false): value is MonitoringReportOpenAlerts {
   if (hasShape(value, ['state']) && isOneOf(value.state, MONITORING_REPORT_UNOBSERVED_STATES)) return true;
   if (
     !hasShape(value, ['state', 'observedAtUtc', 'generationId', 'observedWindow', 'alerts'], ['reason']) ||
@@ -695,7 +720,7 @@ function isOpenAlerts(value: unknown, requestedWindow: MonitoringReportWindowV1,
   );
 }
 
-function sharesAlertObservation(openAlerts: MonitoringReportOpenAlertsV1, activity: MonitoringReportAlertActivityV1): boolean {
+function sharesAlertObservation(openAlerts: MonitoringReportOpenAlerts, activity: MonitoringReportAlertActivity): boolean {
   return (
     openAlerts.state === activity.state &&
     openAlerts.reason === activity.reason &&
@@ -707,7 +732,7 @@ function sharesAlertObservation(openAlerts: MonitoringReportOpenAlertsV1, activi
   );
 }
 
-const NODE_FIELDS: Record<MonitoringReportTopologyNodeKindV1, { required: string[]; optional: string[] }> = {
+const NODE_FIELDS: Record<MonitoringReportTopologyNodeKind, { required: string[]; optional: string[] }> = {
   subscription: { required: [], optional: [] },
   resource: { required: ['pathState'], optional: ['resourceType', 'monitoringAgent'] },
   'resource-group': { required: ['pathState', 'resourceType', 'members'], optional: ['monitoringAgent'] },
@@ -735,7 +760,7 @@ function isTopologyRouting(value: unknown): boolean {
   );
 }
 
-function isTopologyNode(value: unknown): value is MonitoringReportTopologyNodeV1 {
+function isTopologyNode(value: unknown): value is MonitoringReportTopologyNode {
   if (!isPlainRecord(value) || !isOneOf(value.kind, MONITORING_REPORT_TOPOLOGY_NODE_KINDS)) return false;
   const fields = NODE_FIELDS[value.kind];
   if (!hasShape(value, ['id', 'kind', 'label', ...fields.required], fields.optional) || !isId(value.id) || !isLabel(value.label)) return false;
@@ -751,7 +776,7 @@ function isTopologyNode(value: unknown): value is MonitoringReportTopologyNodeV1
         isRows(
           value.members,
           LIMITS.groupMembers,
-          (row): row is MonitoringReportTargetV1 & { kind: 'resource' } => isTarget(row) && row.kind === 'resource'
+          (row): row is MonitoringReportTarget & { kind: 'resource' } => isTarget(row) && row.kind === 'resource'
         ) &&
         value.members.totalCount >= 2
       );
@@ -766,7 +791,7 @@ function isTopologyNode(value: unknown): value is MonitoringReportTopologyNodeV1
   }
 }
 
-const EDGE_ENDPOINTS: Record<MonitoringReportTopologyEdgeKindV1, [MonitoringReportTopologyNodeKindV1[], MonitoringReportTopologyNodeKindV1[]]> = {
+const EDGE_ENDPOINTS: Record<MonitoringReportTopologyEdgeKind, [MonitoringReportTopologyNodeKind[], MonitoringReportTopologyNodeKind[]]> = {
   'sends-telemetry': [['resource', 'resource-group'], ['telemetry-component']],
   'sends-logs': [
     ['subscription', 'resource', 'resource-group'],
@@ -779,7 +804,7 @@ const EDGE_ENDPOINTS: Record<MonitoringReportTopologyEdgeKindV1, [MonitoringRepo
   notifies: [['alert-rule'], ['action-group']],
 };
 
-const EDGE_SOURCES: Record<MonitoringReportTopologyEdgeKindV1, readonly MonitoringReportConfigurationSourceV1[]> = {
+const EDGE_SOURCES: Record<MonitoringReportTopologyEdgeKind, readonly MonitoringReportConfigurationSource[]> = {
   'sends-telemetry': ['telemetry'],
   'sends-logs': ['diagnostic-settings'],
   'collected-by': ['data-collection-associations'],
@@ -789,7 +814,7 @@ const EDGE_SOURCES: Record<MonitoringReportTopologyEdgeKindV1, readonly Monitori
   notifies: MONITORING_REPORT_RULE_FAMILIES,
 };
 
-function isTopologyEdge(value: unknown): value is MonitoringReportTopologyEdgeV1 {
+function isTopologyEdge(value: unknown): value is MonitoringReportTopologyEdge {
   if (
     !hasShape(value, ['id', 'kind', 'from', 'to', 'evidence', 'source'], ['logCategoryCount', 'metrics', 'streams']) ||
     !isId(value.id) ||
@@ -816,7 +841,7 @@ function isTopologyEdge(value: unknown): value is MonitoringReportTopologyEdgeV1
   );
 }
 
-function isTopology(value: unknown): value is MonitoringReportTopologyV1 {
+function isTopology(value: unknown): value is MonitoringReportTopology {
   if (
     !hasShape(value, ['nodes', 'edges']) ||
     !isRows(value.nodes, LIMITS.topologyNodes, isTopologyNode) ||
@@ -838,18 +863,19 @@ function isTopology(value: unknown): value is MonitoringReportTopologyV1 {
   });
 }
 
-function isScopeData(value: unknown, window: MonitoringReportWindowV1): value is MonitoringReportScopeDataV1 {
+function isScopeData(value: unknown, window: MonitoringReportWindow): value is MonitoringReportScopeData {
   if (
     !hasShape(
       value,
       ['baselineVersion', 'sources', 'ruleInventory', 'criticalConditions', 'findings', 'actions', 'activity', 'costs'],
-      ['rules', 'openAlerts', 'topology']
+      ['conditions', 'rules', 'openAlerts', 'topology']
     ) ||
     !isId(value.baselineVersion)
   )
     return false;
-  const { sources, ruleInventory, criticalConditions, findings, actions, activity, costs, rules, openAlerts, topology } = value;
+  const { sources, ruleInventory, criticalConditions, findings, actions, activity, costs, conditions, rules, openAlerts, topology } = value;
   if (
+    (conditions !== undefined && (!isRows(conditions, LIMITS.conditions, isCondition) || !isUnique(conditions.rows, row => row.id))) ||
     (rules !== undefined && (!isRows(rules, LIMITS.rules, isRule) || !isUnique(rules.rows, row => row.id))) ||
     (openAlerts !== undefined && !isOpenAlerts(openAlerts, window)) ||
     (topology !== undefined && !isTopology(topology))
@@ -874,9 +900,9 @@ function isScopeData(value: unknown, window: MonitoringReportWindowV1): value is
   )
     return false;
   const sourceCoverage = new Map(sources.map(row => [row.source, row.coverage]));
-  const knownEvidenceSources = (row: { evidence: MonitoringReportEvidenceRefV1[] }) =>
+  const knownEvidenceSources = (row: { evidence: MonitoringReportEvidenceRef[] }) =>
     row.evidence.every(ref => ref.source === 'alert-instances' || sourceCoverage.has(ref.source));
-  const hasObservation = (source: MonitoringReportSourceCoverageV1['source']) => sourceCoverage.get(source)?.observedAtUtc !== undefined;
+  const hasObservation = (source: MonitoringReportSourceCoverage['source']) => sourceCoverage.get(source)?.observedAtUtc !== undefined;
   return (
     ruleInventory.every(
       row => (row.inventoryCount === undefined || hasObservation('inventory')) && (row.definitions === undefined || hasObservation(row.family))
@@ -900,19 +926,37 @@ function isScopeData(value: unknown, window: MonitoringReportWindowV1): value is
       return activity.state === 'complete' && action.evidence.some(ref => ref.source === 'alert-instances');
     }) &&
     (openAlerts === undefined || sharesAlertObservation(openAlerts, activity)) &&
-    isConsistentMapAndRules(rules, topology, findings.rows, activity, openAlerts, knownEvidenceSources, hasObservation)
+    isConsistentMapAndRules(rules, topology, findings.rows, activity, openAlerts, knownEvidenceSources, hasObservation) &&
+    resolvesConditions(conditions, findings.rows, rules)
+  );
+}
+
+/** A complete condition list explains every condition that findings, rule matches and setting comparisons reference. */
+function resolvesConditions(
+  conditions: ReportBoundedRows<MonitoringReportCondition> | undefined,
+  findings: readonly MonitoringReportFinding[],
+  rules: ReportBoundedRows<MonitoringReportRule> | undefined
+): boolean {
+  if (!conditions || conditions.omittedCount > 0) return true;
+  const ids = new Set(conditions.rows.map(condition => condition.id));
+  return (
+    findings.every(finding => ids.has(finding.conditionId)) &&
+    (rules?.rows ?? []).every(
+      rule =>
+        rule.matchedConditionIds.every(id => ids.has(id)) && (rule.settingComparisons ?? []).every(comparison => ids.has(comparison.conditionId))
+    )
   );
 }
 
 /** Rule counts need observed history, map edges need an observed source, and complete rule lists resolve every reference. */
 function isConsistentMapAndRules(
-  rules: ReportBoundedRows<MonitoringReportRuleV1> | undefined,
-  topology: MonitoringReportTopologyV1 | undefined,
-  findings: readonly MonitoringReportFindingV1[],
-  activity: MonitoringReportAlertActivityV1,
-  openAlerts: MonitoringReportOpenAlertsV1 | undefined,
-  knownEvidenceSources: (row: { evidence: MonitoringReportEvidenceRefV1[] }) => boolean,
-  hasObservation: (source: MonitoringReportSourceCoverageV1['source']) => boolean
+  rules: ReportBoundedRows<MonitoringReportRule> | undefined,
+  topology: MonitoringReportTopology | undefined,
+  findings: readonly MonitoringReportFinding[],
+  activity: MonitoringReportAlertActivity,
+  openAlerts: MonitoringReportOpenAlerts | undefined,
+  knownEvidenceSources: (row: { evidence: MonitoringReportEvidenceRef[] }) => boolean,
+  hasObservation: (source: MonitoringReportSourceCoverage['source']) => boolean
 ): boolean {
   const firedCount = activity.observedAtUtc === undefined ? undefined : activity.firedCount;
   if (
@@ -964,7 +1008,7 @@ function isConsistentMapAndRules(
 }
 
 /** Validates the live or fallback open-alert list for one authorized subscription. */
-export function isMonitoringLiveOpenAlertsResponseV1(value: unknown): value is MonitoringLiveOpenAlertsResponseV1 {
+export function isMonitoringLiveOpenAlertsResponse(value: unknown): value is MonitoringLiveOpenAlertsResponse {
   if (
     !hasShape(value, ['schemaVersion', 'companyId', 'scope', 'window', 'origin', 'openAlerts'], ['fallbackReason']) ||
     value.schemaVersion !== MONITORING_REPORT_SCHEMA_VERSION ||
@@ -983,7 +1027,7 @@ export function isMonitoringLiveOpenAlertsResponseV1(value: unknown): value is M
 }
 
 /** Validates stored evidence. Pass the trusted read binding to verify identity as well as shape. */
-export function isMonitoringReportEvidenceV1(value: unknown, expected?: MonitoringReportEvidenceBindingV1): value is MonitoringReportEvidenceV1 {
+export function isMonitoringReportEvidence(value: unknown, expected?: MonitoringReportEvidenceBinding): value is MonitoringReportEvidence {
   if (
     !hasShape(value, ['schemaVersion', 'companyId', 'scope', 'artifactGeneration', 'window', 'report'], ['externalTopologyScopes']) ||
     value.schemaVersion !== MONITORING_REPORT_SCHEMA_VERSION ||
@@ -1014,7 +1058,7 @@ export function isMonitoringReportEvidenceV1(value: unknown, expected?: Monitori
     isList(
       value.externalTopologyScopes,
       LIMITS.topologyNodes,
-      (entry): entry is NonNullable<MonitoringReportEvidenceV1['externalTopologyScopes']>[number] =>
+      (entry): entry is NonNullable<MonitoringReportEvidence['externalTopologyScopes']>[number] =>
         hasShape(entry, ['nodeId', 'scope']) &&
         isId(entry.nodeId) &&
         nodeIds.has(entry.nodeId) &&
@@ -1025,7 +1069,7 @@ export function isMonitoringReportEvidenceV1(value: unknown, expected?: Monitori
 }
 
 /** Validates the authorized report projection. Authorization still happens in the serving application. */
-export function isMonitoringReportResponseV1(value: unknown): value is MonitoringReportResponseV1 {
+export function isMonitoringReportResponse(value: unknown): value is MonitoringReportResponse {
   if (
     !hasShape(value, ['schemaVersion', 'companyId', 'window', 'results']) ||
     value.schemaVersion !== MONITORING_REPORT_SCHEMA_VERSION ||

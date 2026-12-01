@@ -7,7 +7,7 @@ import * as esm from '@spottoai/types-package';
 
 const require = createRequire(import.meta.url);
 const cjs = require('@spottoai/types-package');
-const fixture = JSON.parse(readFileSync(new URL('../examples/monitoring-report-evidence-v1.json', import.meta.url), 'utf8'));
+const fixture = JSON.parse(readFileSync(new URL('../examples/monitoring-report-evidence.json', import.meta.url), 'utf8'));
 const { companyId, scope, artifactGeneration, window } = fixture;
 const binding = { companyId, scope, artifactGeneration };
 const rows = (...items) => ({ totalCount: items.length, omittedCount: 0, rows: items });
@@ -33,36 +33,36 @@ function publicProjection(report = fixture.report) {
   return { schemaVersion: 1, companyId, window, results: [{ state: 'available', scope, artifactGeneration, report }] };
 }
 
-for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1 }] of Object.entries({ esm, cjs })) {
+for (const [format, { isMonitoringReportEvidence, isMonitoringReportResponse }] of Object.entries({ esm, cjs })) {
   test(`${format} accepts configuration evidence with historical disabled activity and a bound report response`, () => {
     const evidence = structuredClone(fixture);
-    assert.equal(isMonitoringReportEvidenceV1(evidence, binding), true);
+    assert.equal(isMonitoringReportEvidence(evidence, binding), true);
     assert.deepEqual(evidence, fixture);
-    assert.equal(isMonitoringReportResponseV1(publicProjection()), true);
-    assert.equal(isMonitoringReportEvidenceV1({ ...fixture, schemaVersion: 2 }), false);
-    assert.equal(isMonitoringReportEvidenceV1(fixture, { ...binding, companyId: 'comp-other' }), false);
-    assert.equal(isMonitoringReportEvidenceV1(fixture, { ...binding, artifactGeneration: { ...artifactGeneration, runId: 'other-run' } }), false);
+    assert.equal(isMonitoringReportResponse(publicProjection()), true);
+    assert.equal(isMonitoringReportEvidence({ ...fixture, schemaVersion: 2 }), false);
+    assert.equal(isMonitoringReportEvidence(fixture, { ...binding, companyId: 'comp-other' }), false);
+    assert.equal(isMonitoringReportEvidence(fixture, { ...binding, artifactGeneration: { ...artifactGeneration, runId: 'other-run' } }), false);
     assert.equal(
-      isMonitoringReportEvidenceV1(fixture, { ...binding, scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } }),
+      isMonitoringReportEvidence(fixture, { ...binding, scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } }),
       false
     );
   });
 
   test(`${format} distinguishes complete empty activity from incomplete and unobserved history`, () => {
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: observed })), true);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity: observed })), true);
     for (const state of ['disabled', 'not-collected', 'permission-denied', 'unavailable', 'unsupported']) {
-      assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { state } })), true);
-      assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { state, firedCount: 0 } })), false);
+      assert.equal(isMonitoringReportEvidence(withReport({ activity: { state } })), true);
+      assert.equal(isMonitoringReportEvidence(withReport({ activity: { state, firedCount: 0 } })), false);
     }
     const narrower = { ...window, fromInclusive: '2026-11-10T00:00:00.000Z' };
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { ...observed, observedWindow: narrower } })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity: { ...observed, observedWindow: narrower } })), false);
     assert.equal(
-      isMonitoringReportEvidenceV1(withReport({ activity: { ...observed, state: 'partial', observedWindow: narrower, reason: 'truncated' } })),
+      isMonitoringReportEvidence(withReport({ activity: { ...observed, state: 'partial', observedWindow: narrower, reason: 'truncated' } })),
       true
     );
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { ...observed, state: 'stale', reason: 'previous-observation' } })), true);
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { ...observed, state: 'stale', reason: 'truncated' } })), false);
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { ...observed, activeConditionCount: null } })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity: { ...observed, state: 'stale', reason: 'previous-observation' } })), true);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity: { ...observed, state: 'stale', reason: 'truncated' } })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity: { ...observed, activeConditionCount: null } })), false);
   });
 
   test(`${format} checks counts, requested dates, and evidence for tuning and change associations`, () => {
@@ -95,9 +95,9 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       kind: 'tune-alert',
       evidence: [{ source: 'alert-instances', evidenceId: 'fires-one' }],
     };
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity, sources, actions: rows(action) })), true);
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ activity, actions: rows(action) })), false);
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ actions: rows(action) })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity, sources, actions: rows(action) })), true);
+    assert.equal(isMonitoringReportEvidence(withReport({ activity, actions: rows(action) })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ actions: rows(action) })), false);
     for (const patch of [
       { unmatchedRuleCount: 3 },
       { ungroupedFireCount: 0 },
@@ -114,7 +114,7 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       { ruleTargetGroups: rows() },
       { changeAssociations: rows({ ...association, classification: 'confirmed-expected' }) },
     ]) {
-      assert.equal(isMonitoringReportEvidenceV1(withReport({ activity: { ...activity, ...patch }, sources })), false);
+      assert.equal(isMonitoringReportEvidence(withReport({ activity: { ...activity, ...patch }, sources })), false);
     }
   });
 
@@ -131,7 +131,7 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       { evidence: [{ source: 'metric-rules', evidenceId: 'https://example.invalid/evidence' }] },
     ]) {
       const report = { ...fixture.report, findings: rows({ ...finding, ...patch }) };
-      assert.equal(isMonitoringReportResponseV1(publicProjection(report)), false);
+      assert.equal(isMonitoringReportResponse(publicProjection(report)), false);
     }
     const response = publicProjection();
     const unavailable = {
@@ -139,17 +139,17 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       scope: { ...scope, providerScopeId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' },
       reason: 'not-collected',
     };
-    assert.equal(isMonitoringReportResponseV1({ ...response, results: [...response.results, unavailable] }), true);
+    assert.equal(isMonitoringReportResponse({ ...response, results: [...response.results, unavailable] }), true);
     assert.equal(
-      isMonitoringReportResponseV1({
+      isMonitoringReportResponse({
         ...response,
         results: [unavailable, { ...unavailable, scope: { ...unavailable.scope, providerScopeId: unavailable.scope.providerScopeId.toUpperCase() } }],
       }),
       false
     );
-    assert.equal(isMonitoringReportResponseV1({ ...response, results: [{ ...unavailable, report: fixture.report }] }), false);
-    assert.equal(isMonitoringReportResponseV1({ ...response, results: Array(1) }), false);
-    assert.equal(isMonitoringReportResponseV1({ ...response, results: Array(51).fill(unavailable) }), false);
+    assert.equal(isMonitoringReportResponse({ ...response, results: [{ ...unavailable, report: fixture.report }] }), false);
+    assert.equal(isMonitoringReportResponse({ ...response, results: Array(1) }), false);
+    assert.equal(isMonitoringReportResponse({ ...response, results: Array(51).fill(unavailable) }), false);
   });
 
   test(`${format} preserves tested delivery and scoped response context`, () => {
@@ -166,9 +166,9 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       channels: ['service-desk'],
       delivery: { state: 'verified', method: 'route-test', verifiedAtUtc: fixture.artifactGeneration.generatedAt },
     };
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ findings: rows({ ...finding, routing, responseContext }) })), true);
+    assert.equal(isMonitoringReportEvidence(withReport({ findings: rows({ ...finding, routing, responseContext }) })), true);
     assert.equal(
-      isMonitoringReportEvidenceV1(
+      isMonitoringReportEvidence(
         withReport({ findings: rows({ ...finding, routing, responseContext: { ...responseContext, detectionObjectiveSeconds: 0 } }) })
       ),
       false
@@ -185,9 +185,9 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       { minimumAmountMinor: scenario.maximumAmountMinor + 1 },
       { rates: [{ ...scenario.rates[0], unitRate: 0.000995 }] },
     ]) {
-      assert.equal(isMonitoringReportEvidenceV1(withReport({ costs: rows({ ...scenario, ...patch }) })), false);
+      assert.equal(isMonitoringReportEvidence(withReport({ costs: rows({ ...scenario, ...patch }) })), false);
     }
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ costs: rows({ ...unavailable, amountMinor: 0 }) })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ costs: rows({ ...unavailable, amountMinor: 0 }) })), false);
     const billed = {
       id: 'billed-notification-credit',
       component: 'notifications',
@@ -206,9 +206,9 @@ for (const [format, { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1
       ...fixture.report.sources,
       { source: 'billing', coverage: { state: 'complete', observedAtUtc: window.throughExclusive, generationId: 'billing-one' } },
     ];
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ costs: rows(billed), sources })), true);
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ costs: rows({ ...billed, amountMinor: 0 }), sources })), true);
-    assert.equal(isMonitoringReportEvidenceV1(withReport({ costs: rows(billed) })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ costs: rows(billed), sources })), true);
+    assert.equal(isMonitoringReportEvidence(withReport({ costs: rows({ ...billed, amountMinor: 0 }), sources })), true);
+    assert.equal(isMonitoringReportEvidence(withReport({ costs: rows(billed) })), false);
   });
 }
 
@@ -319,16 +319,16 @@ const mapActivity = {
 const mapReport = { sources: mapSources, rules: rows(ruleOne, inventoryOnly), activity: mapActivity, openAlerts, topology };
 
 for (const [format, api] of Object.entries({ esm, cjs })) {
-  const { isMonitoringReportEvidenceV1, isMonitoringReportResponseV1, isMonitoringLiveOpenAlertsResponseV1 } = api;
-  const accepts = report => isMonitoringReportEvidenceV1(withReport({ ...mapReport, ...report }), binding);
+  const { isMonitoringReportEvidence, isMonitoringReportResponse, isMonitoringLiveOpenAlertsResponse } = api;
+  const accepts = report => isMonitoringReportEvidence(withReport({ ...mapReport, ...report }), binding);
   const edge = (patch, index = 0) => ({
     topology: { ...topology, edges: rows(...topology.edges.rows.map((row, i) => (i === index ? { ...row, ...patch } : row))) },
   });
 
   test(`${format} accepts the map, rule inventory and open alerts, and older reports without them`, () => {
     assert.equal(accepts({}), true);
-    assert.equal(isMonitoringReportResponseV1(publicProjection({ ...fixture.report, ...mapReport })), true);
-    assert.equal(isMonitoringReportEvidenceV1(fixture, binding), true);
+    assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...mapReport })), true);
+    assert.equal(isMonitoringReportEvidence(fixture, binding), true);
     assert.equal(accepts({ activity: { state: 'permission-denied' }, openAlerts: { state: 'permission-denied' } }), true);
   });
 
@@ -451,15 +451,72 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(accepts({ ...withAgent('workspace', 'none'), sources: dcrObserved }), false, 'only resource nodes carry agents');
   });
 
+  test(`${format} explains assessed conditions and resolves every condition reference`, () => {
+    const condition = {
+      id: 'cosmos-throttling',
+      title: 'Cosmos DB throttled requests',
+      family: 'metric-rules',
+      appliesTo: { kind: 'resource-types', resourceTypes: ['microsoft.documentdb/databaseaccounts'] },
+      detects: 'Requests rejected with status 429 because provisioned throughput is exhausted.',
+      importance: 'Throttling slows or fails application writes and reads before availability alerts fire.',
+      defaultCriticality: 'critical',
+      defaultSeverity: 'sev3',
+      recommended: {
+        kind: 'metric',
+        criteria: rows({
+          metricName: 'TotalRequests',
+          aggregation: 'Count',
+          operator: 'gt-or-lt',
+          threshold: { type: 'dynamic', sensitivity: 'low' },
+          failingPeriods: { violations: 4, periods: 4 },
+          dimensions: rows({ name: 'StatusCode', operator: 'include', values: rows('429') }),
+        }),
+        windowSeconds: 300,
+        frequencySeconds: 60,
+      },
+      reference: { catalog: 'amba', id: '2a1deb2d-1fc0-499b-a828-04aeece855fe' },
+    };
+    const conditions = rows(condition);
+    assert.equal(accepts({ conditions }), true);
+    assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...mapReport, conditions })), true);
+    assert.equal(accepts({ conditions: rows({ ...condition, id: 'other-condition' }) }), false, 'findings must resolve');
+    assert.equal(accepts({ conditions: { totalCount: 2, omittedCount: 1, rows: [{ ...condition, id: 'other-condition' }] } }), true);
+    assert.equal(accepts({ conditions: rows({ ...condition, recommended: { kind: 'log-search', tables: ['Heartbeat'] } }) }), false);
+    assert.equal(accepts({ conditions: rows({ ...condition, defaultSeverity: 'unknown' }) }), false);
+    assert.equal(accepts({ conditions: rows({ ...condition, appliesTo: { kind: 'resource-types', resourceTypes: [] } }) }), false);
+    assert.equal(accepts({ conditions: rows({ ...condition, appliesTo: { kind: 'subscription' }, recommended: undefined }) }), true);
+    assert.equal(accepts({ conditions: rows({ ...condition, reference: { catalog: 'amba', id: 'x', url: 'https://example.com' } }) }), false);
+    assert.equal(accepts({ conditions: rows(condition, condition) }), false);
+
+    const serviceHealth = {
+      id: 'service-health-incidents',
+      title: 'Subscription Service Health incident alerts',
+      family: 'activity-log-rules',
+      appliesTo: { kind: 'subscription' },
+      detects: 'Azure Service Health incidents affecting the subscription.',
+      importance: 'Responders can correlate service degradation with an Azure incident.',
+      defaultCriticality: 'critical',
+      defaultSeverity: 'sev3',
+      reference: { catalog: 'amba', id: 'f0dfdd7b-8e50-4a96-ba7f-9a58280f0df0' },
+    };
+    const activitySignal = { kind: 'activity-log', category: 'ServiceHealth' };
+    const acceptsServiceHealth = recommended => accepts({ conditions: rows(condition, { ...serviceHealth, recommended }) });
+    assert.equal(acceptsServiceHealth({ ...activitySignal, incidentType: 'Incident' }), true);
+    assert.equal(acceptsServiceHealth(activitySignal), true, 'existing category-only signals still validate');
+    assert.equal(acceptsServiceHealth({ ...activitySignal, incidentType: 42 }), false);
+    assert.equal(acceptsServiceHealth({ ...activitySignal, incidentType: '' }), false);
+    assert.equal(acceptsServiceHealth({ ...activitySignal, incidentType: 'Incident', rawCondition: {} }), false);
+  });
+
   test(`${format} accepts external topology scope bindings only in stored evidence`, () => {
     const evidence = withReport(mapReport);
     const externalNode = { nodeId: 'ag-app-alerts', scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } };
     const withScopes = (...externalTopologyScopes) => ({ ...evidence, externalTopologyScopes });
-    assert.equal(isMonitoringReportEvidenceV1(withScopes(externalNode), binding), true);
-    assert.equal(isMonitoringReportEvidenceV1(withScopes({ ...externalNode, nodeId: 'omitted-node' }), binding), false);
-    assert.equal(isMonitoringReportEvidenceV1(withScopes({ ...externalNode, scope }), binding), false);
-    assert.equal(isMonitoringReportEvidenceV1(withScopes(externalNode, externalNode), binding), false);
-    assert.equal(isMonitoringReportResponseV1({ ...publicProjection(evidence.report), externalTopologyScopes: [externalNode] }), false);
+    assert.equal(isMonitoringReportEvidence(withScopes(externalNode), binding), true);
+    assert.equal(isMonitoringReportEvidence(withScopes({ ...externalNode, nodeId: 'omitted-node' }), binding), false);
+    assert.equal(isMonitoringReportEvidence(withScopes({ ...externalNode, scope }), binding), false);
+    assert.equal(isMonitoringReportEvidence(withScopes(externalNode, externalNode), binding), false);
+    assert.equal(isMonitoringReportResponse({ ...publicProjection(evidence.report), externalTopologyScopes: [externalNode] }), false);
   });
 
   test(`${format} validates scan alert states and binds the list to the activity observation`, () => {
@@ -479,36 +536,32 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
 
   test(`${format} distinguishes live evidence, scan fallback, and unavailable open alerts`, () => {
     const live = { schemaVersion: 1, companyId, scope, window, origin: 'live', openAlerts };
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1(live), true);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, fallbackReason: 'permission-denied' }), false);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...openAlerts, alerts: rows() } }), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse(live), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, fallbackReason: 'permission-denied' }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, openAlerts: { ...openAlerts, alerts: rows() } }), true);
     const partial = { ...openAlerts, state: 'partial', reason: 'truncated', alerts: rows() };
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: partial }), true);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...partial, reason: undefined } }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, openAlerts: partial }), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, openAlerts: { ...partial, reason: undefined } }), false);
 
     const firingClosed = { ...openAlert, condition: 'fired', response: 'closed', statefulness: 'unknown', ruleId: undefined };
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...openAlerts, alerts: rows(firingClosed) } }), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, openAlerts: { ...openAlerts, alerts: rows(firingClosed) } }), true);
     const olderScanTime = '2026-11-30T00:00:00.000Z';
     const olderScan = { ...openAlerts, observedAtUtc: olderScanTime, observedWindow: { ...window, throughExclusive: olderScanTime } };
     const stale = { ...olderScan, state: 'stale', reason: 'previous-observation' };
     const scan = { ...live, origin: 'scan', fallbackReason: 'permission-denied', openAlerts: stale };
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1(scan), true);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...scan, openAlerts: partial }), true);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...scan, openAlerts: olderScan }), false);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...scan, fallbackReason: undefined }), false);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: stale }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse(scan), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...scan, openAlerts: partial }), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...scan, openAlerts: olderScan }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...scan, fallbackReason: undefined }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, openAlerts: stale }), false);
     const unavailable = { ...live, origin: 'unavailable', fallbackReason: 'unavailable', openAlerts: { state: 'not-collected' } };
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1(unavailable), true);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...unavailable, origin: 'scan' }), false);
-    assert.equal(isMonitoringLiveOpenAlertsResponseV1({ ...unavailable, openAlerts: { state: 'not-collected', alerts: rows() } }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse(unavailable), true);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...unavailable, origin: 'scan' }), false);
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...unavailable, openAlerts: { state: 'not-collected', alerts: rows() } }), false);
     const narrower = { fromInclusive: '2026-11-10T00:00:00.000Z', throughExclusive: at };
+    assert.equal(isMonitoringLiveOpenAlertsResponse({ ...live, window: narrower }), false, 'direct live rows must start within the requested window');
     assert.equal(
-      isMonitoringLiveOpenAlertsResponseV1({ ...live, window: narrower }),
-      false,
-      'direct live rows must start within the requested window'
-    );
-    assert.equal(
-      isMonitoringLiveOpenAlertsResponseV1({ ...live, openAlerts: { ...openAlerts, observedWindow: narrower, alerts: rows() } }),
+      isMonitoringLiveOpenAlertsResponse({ ...live, openAlerts: { ...openAlerts, observedWindow: narrower, alerts: rows() } }),
       false,
       'a complete result must cover the requested window'
     );
