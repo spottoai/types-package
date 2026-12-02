@@ -13,6 +13,7 @@ export const REPORT_PACK_REPORT_IDS = [
   'commitments',
   'at-a-glance',
   'cost-optimization',
+  'monitoring-coverage',
 ] as const;
 export type ReportPackReportId = (typeof REPORT_PACK_REPORT_IDS)[number];
 
@@ -32,6 +33,7 @@ export const REPORT_PACK_FEATURES: Record<ReportPackReportId, readonly string[]>
   // Licensing, commitments and Microsoft 365 are optional sections: the report
   // discloses an unentitled lever as not assessed rather than requiring it.
   'cost-optimization': ['recommendations', 'recommendations_cost'],
+  'monitoring-coverage': ['monitoring_coverage'],
 };
 
 export const isReportPackReportId = (value: unknown): value is ReportPackReportId =>

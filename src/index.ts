@@ -75,6 +75,7 @@ export * from './azure/reportAssessmentBindings';
 export * from './azure/reportEvidenceValidation';
 export * from './reporting/monitoring/contracts';
 export * from './reporting/monitoring/validation';
+export * from './reporting/monitoring/externalNodes';
 export * from './common/utilizationStories';
 export * from './common/utilizationStoriesValidation';
 export * from './common/resourceSizeOptions';
