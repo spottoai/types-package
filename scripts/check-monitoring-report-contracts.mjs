@@ -564,6 +564,36 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(withCriteria(rows({ ...cosmos, rawCriteria: {} })), false);
   });
 
+  test(`${format} accepts log triggers and rule behavior while rejecting query text and filter values`, () => {
+    const criterion = {
+      aggregation: 'average',
+      measureColumn: '% Processor Time',
+      operator: 'gt',
+      threshold: 80,
+      failingPeriods: { violations: 2, periods: 3 },
+      dimensions: rows({ name: 'RoleName', operator: 'include', valueCount: 2 }),
+    };
+    const sources = [
+      ...mapSources.filter(({ source }) => source !== 'log-search-rules'),
+      { source: 'log-search-rules', coverage: { state: 'complete', observedAtUtc: at, generationId: 'log-rules' } },
+    ];
+    const rule = {
+      ...inventoryOnly,
+      detail: 'definition',
+      state: 'enabled',
+      evidence: [{ source: 'log-search-rules', evidenceId: 'rule-heartbeat' }],
+      resolution: 'automatic',
+      muteActionsDurationSeconds: 900,
+      signal: { kind: 'log-search', tables: ['Perf'], criteria: rows(criterion) },
+    };
+    const acceptsCriterion = entry => accepts({ sources, rules: rows(ruleOne, { ...rule, signal: { ...rule.signal, criteria: rows(entry) } }) });
+    assert.equal(acceptsCriterion(criterion), true);
+    assert.equal(acceptsCriterion({ ...criterion, query: 'Perf | take 1' }), false);
+    assert.equal(acceptsCriterion({ ...criterion, dimensions: rows({ name: 'RoleName', operator: 'include', valueCount: 1, values: ['x'] }) }), false);
+    assert.equal(accepts({ sources, rules: rows(ruleOne, { ...rule, muteActionsDurationSeconds: 0 }) }), false);
+    assert.equal(accepts({ sources, rules: rows(ruleOne, { ...inventoryOnly, resolution: 'automatic' }) }), false);
+  });
+
   test(`${format} checks map edge direction, evidence and source coverage`, () => {
     assert.equal(accepts(edge({ evidence: 'inferred' }, 3)), false, 'rule links come from definitions');
     assert.equal(accepts(edge({ evidence: 'inferred' }, 0)), true, 'telemetry links can be inferred');
@@ -703,6 +733,38 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(isMonitoringReportEvidence(withScopes({ ...externalNode, scope }), binding), false);
     assert.equal(isMonitoringReportEvidence(withScopes(externalNode, externalNode), binding), false);
     assert.equal(isMonitoringReportResponse({ ...publicProjection(evidence.report), externalTopologyScopes: [externalNode] }), false);
+  });
+
+  test(`${format} validates workspace architecture, bounded review links and external privacy`, () => {
+    const workspace = {
+      workspace: { id: 'law-shared', kind: 'resource', label: 'Shared workspace' },
+      region: 'australiaeast',
+      sources: rows({ path: 'application-insights', region: 'southeastasia', environment: 'production', evidence: 'configured', count: 1 }),
+      applicationInsights: rows({ id: 'appi-checkout', kind: 'resource', label: 'Checkout' }),
+      ruleIds: rows(),
+      reviews: [],
+      sentinel: 'unverified',
+      billedSpend: { basis: 'billed', provenance: 'billing-backed', window, currencyCode: 'AUD', amountMinor: 1500, minorUnitScale: 2, coverageDays: 29 },
+    };
+    const workspaceArchitecture = {
+      coverage: { applicationInsights: 'complete', diagnosticSettings: 'partial', machineAssociations: 'not-collected', heartbeat: 'permission-denied' },
+      unresolvedRouteCount: 1,
+      workspaces: rows(workspace),
+      actions: rows(),
+    };
+    const architectureWith = patch => ({ ...workspaceArchitecture, workspaces: rows({ ...workspace, ...patch }) });
+    assert.equal(accepts({ workspaceArchitecture }), true);
+    const localAction = { ...fixture.report.actions.rows[0], id: 'workspace-review', kind: 'verify', findingId: undefined };
+    const withAction = architectureWith({ reviews: [{ kind: 'cross-region-routing', actionId: localAction.id }] });
+    assert.equal(accepts({ workspaceArchitecture: { ...withAction, actions: rows(localAction) } }), true);
+    assert.equal(accepts({ workspaceArchitecture: architectureWith({ reviews: [{ kind: 'cross-region-routing', actionId: 'missing' }] }) }), false);
+    assert.equal(accepts({ workspaceArchitecture: architectureWith({ ruleIds: rows('rule-one') }) }), false);
+    assert.equal(accepts({ workspaceArchitecture: architectureWith({ sentinel: 'confirmed' }) }), false);
+    assert.equal(accepts({ workspaceArchitecture: architectureWith({ billedSpend: { ...workspace.billedSpend, provenance: 'estimated' } }) }), false);
+    assert.equal(isMonitoringReportEvidence({
+      ...withReport({ ...mapReport, workspaceArchitecture }),
+      externalTopologyScopes: [{ nodeId: 'law-shared', scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } }],
+    }, binding), false);
   });
 
   test(`${format} validates scan alert states and binds the list to the activity observation`, () => {

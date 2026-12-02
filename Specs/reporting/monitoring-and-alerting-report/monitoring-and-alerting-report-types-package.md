@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Product and Platform
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
 
 The package defines version-one monitoring report evidence and the matching
@@ -64,7 +64,11 @@ and are designed in the
   and fired and open counts. A structured setting comparison replaces
   sentence parsing for variance. Metric summaries carry bounded criteria
   and their dimension filters. Publish only display-safe filter values and
-  count withheld values as omitted. Query text and raw receiver values
+  count withheld values as omitted. Log criteria can carry the aggregation,
+  measure column, comparison, threshold, failing periods and dimension names
+  with value counts. Metric and log rule definitions can carry resolution
+  behavior, and log rules can carry the configured notification mute duration.
+  Query text, log dimension values, author notes and raw receiver values
   stay in their protected sources.
 - `openAlerts`: bounded rows with instance and rule references, target,
   severity, and start and last-change times. A row needs a firing condition
@@ -118,6 +122,23 @@ rule nodes and joined alert instances resolve to rule rows.
 Roll out reader-first because version one rejects unknown keys: publish
 validators that accept the optional sections, adopt them in the API and
 Portal, then let the engine write them.
+
+## Workspace architecture
+
+`workspaceArchitecture` is optional in storage and the authorized response.
+Each workspace row is scoped to current local inventory. Independent route
+coverage describes Application Insights attachments, diagnostic settings,
+machine associations and Heartbeat. Grouped source counts include location,
+declared environment and configured or observed evidence. Unresolved routes
+are counted without identifying an external workspace.
+
+Workspace rows reference retained log rules and the section's bounded review
+actions by opaque ID.
+The review kind identifies cross-region routing, mixed environments or
+Application Insights consolidation. Sentinel evidence references the separate
+workspace recommendation. Optional workspace spend is billing-backed, scoped
+to its original resource window and currency, and excludes estimates. Reject
+dangling references and external topology bindings for architecture entries.
 
 ## Receiver, telemetry and processing rule details
 
@@ -174,6 +195,16 @@ counts apply to stored and projected rows.
 Raw destinations, addresses, phone numbers, credential-bearing URLs, XPath,
 queries and trace messages stay in the protected source. Optional blocks
 let readers accept previous scans while Cloud Engine adopts the new fields.
+
+## Withholding other subscriptions' map nodes
+
+- `withholdMonitoringReportNodes(report, hiddenNodeIds)` turns the named map nodes into opaque references (an action
+  group becomes `referenced` with a generic label) and drops the channels from findings whose rule notifies a hidden
+  action group, keeping their route state so counts still reconcile. The API passes the nodes whose owning scope the
+  caller cannot view; the report worker passes every node in `externalTopologyScopes`, because an unattended report
+  cannot check the reader's access.
+- The Reports catalogue id `monitoring-coverage` (`REPORT_PACK_REPORT_IDS`) requires the `monitoring_coverage` feature;
+  its disabled failure code is `monitoring-coverage-disabled`.
 
 ## Publication and compatibility
 

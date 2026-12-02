@@ -26,6 +26,7 @@ export const MONITORING_REPORT_LIMITS = {
   metricDimensions: 10,
   metricDimensionValues: 10,
   logTables: 10,
+  logCriteria: 10,
   openAlerts: 100,
   topologyNodes: 400,
   topologyEdges: 1200,
@@ -35,6 +36,10 @@ export const MONITORING_REPORT_LIMITS = {
   actionGroupReceivers: 50,
   workspaceTables: 50,
   workspaceIngestionDays: 31,
+  architectureWorkspaces: 100,
+  workspaceArchitectureActions: 25,
+  workspaceSourceGroups: 20,
+  workspaceArchitectureLinks: 20,
   traceSeverityDays: 7,
   topologyDetailRows: 2000,
   processingRules: 100,
@@ -306,6 +311,18 @@ export interface MonitoringReportMetricCriterion {
   dimensions?: ReportBoundedRows<MonitoringReportMetricDimension>;
 }
 
+export const MONITORING_REPORT_LOG_AGGREGATIONS = ['count', 'average', 'minimum', 'maximum', 'total'] as const;
+
+export interface MonitoringReportLogCriterion {
+  aggregation?: (typeof MONITORING_REPORT_LOG_AGGREGATIONS)[number];
+  measureColumn?: string;
+  operator?: (typeof MONITORING_REPORT_COMPARISON_OPERATORS)[number];
+  threshold?: number;
+  failingPeriods?: { violations: number; periods: number };
+  /** Log dimension values can contain identifiers or sensitive literals. Report the names and counts. */
+  dimensions?: ReportBoundedRows<{ name: string; operator: 'include' | 'exclude'; valueCount: number }>;
+}
+
 /** A display-safe signal summary. Query text, payloads and receiver details have no fields. */
 export type MonitoringReportRuleSignal =
   | {
@@ -319,6 +336,7 @@ export type MonitoringReportRuleSignal =
       kind: 'log-search';
       /** Log table names referenced by the query, never the query itself. */
       tables: string[];
+      criteria?: ReportBoundedRows<MonitoringReportLogCriterion>;
       windowSeconds?: number;
       frequencySeconds?: number;
       failingPeriods?: { violations: number; periods: number };
@@ -367,6 +385,10 @@ export interface MonitoringReportRule {
   detail: 'definition' | 'inventory-only';
   severity?: MonitoringReportSeverity;
   signal?: MonitoringReportRuleSignal;
+  /** The configured Azure alert resolution behavior when the definition reports it. */
+  resolution?: 'automatic' | 'manual';
+  /** Rule-level notification mute duration, separate from alert processing rules. */
+  muteActionsDurationSeconds?: number;
   scope: MonitoringReportRuleScope;
   /** Opaque action group identities. Matching topology nodes carry their labels and channels. */
   actionGroupIds: string[];
@@ -702,6 +724,55 @@ export interface MonitoringReportTopology {
   edges: ReportBoundedRows<MonitoringReportTopologyEdge>;
 }
 
+export interface MonitoringReportWorkspaceSourceGroup {
+  path: 'application-insights' | 'diagnostic-settings' | 'machine-agent';
+  region?: string;
+  environment: 'production' | 'non-production' | 'unknown';
+  evidence: 'configured' | 'observed';
+  count: number;
+}
+
+export interface MonitoringReportWorkspaceArchitecture {
+  /** Independent coverage for the loaded routes. Counts describe the available scan evidence. */
+  coverage: {
+    applicationInsights: MonitoringReportSourceCoverage['coverage']['state'];
+    diagnosticSettings: MonitoringReportSourceCoverage['coverage']['state'];
+    machineAssociations: MonitoringReportSourceCoverage['coverage']['state'];
+    heartbeat: MonitoringReportSourceCoverage['coverage']['state'];
+  };
+  /** Known routes whose workspace could not be resolved inside the current subscription inventory. */
+  unresolvedRouteCount: number;
+  workspaces: ReportBoundedRows<MonitoringReportWorkspaceArchitectureRow>;
+  /** Workspace verification actions have a separate bound from the report's priorities. */
+  actions: ReportBoundedRows<MonitoringReportAction>;
+}
+
+export interface MonitoringReportWorkspaceArchitectureRow {
+  workspace: MonitoringReportTarget;
+  region?: string;
+  sources: ReportBoundedRows<MonitoringReportWorkspaceSourceGroup>;
+  applicationInsights: ReportBoundedRows<MonitoringReportTarget>;
+  /** Configured log search rules that query the workspace or a component writing to it. */
+  ruleIds: ReportBoundedRows<string>;
+  reviews: {
+    kind: 'cross-region-routing' | 'shared-environments' | 'application-insights-consolidation';
+    actionId: string;
+  }[];
+  /** Whole-workspace spend from the resource billing view. Workspace rows are display context. */
+  billedSpend?: {
+    basis: 'billed';
+    provenance: 'billing-backed';
+    window: MonitoringReportWindow;
+    amountMinor: number;
+    minorUnitScale: 0 | 1 | 2 | 3 | 4;
+    currencyCode: string;
+    coverageDays?: number;
+  };
+  sentinel: 'confirmed' | 'unverified';
+  /** Reference to the existing workspace recommendation when it established Sentinel evidence. */
+  sentinelRecommendationId?: string;
+}
+
 /** Scope-level data used by both the stored evidence and the authorized response. */
 export interface MonitoringReportScopeData {
   baselineVersion: string;
@@ -720,6 +791,8 @@ export interface MonitoringReportScopeData {
   openAlerts?: MonitoringReportOpenAlerts;
   /** Optional: the monitoring map. */
   topology?: MonitoringReportTopology;
+  /** Optional: workspace placement and operational boundaries derived from the scan. */
+  workspaceArchitecture?: MonitoringReportWorkspaceArchitecture;
   /** Routing configuration. Per-finding applicability is expressed separately. */
   processingRules?: MonitoringReportDetail<ReportBoundedRows<MonitoringReportProcessingRule>>;
 }

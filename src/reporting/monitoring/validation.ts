@@ -17,6 +17,7 @@ import {
   MONITORING_REPORT_COMPARISON_OPERATORS,
   MONITORING_REPORT_CONFIGURATION_SOURCES,
   MONITORING_REPORT_COST_COMPONENTS,
+  MONITORING_REPORT_LOG_AGGREGATIONS,
   MONITORING_REPORT_LIMITS,
   MONITORING_REPORT_MACHINE_AGENTS,
   MONITORING_REPORT_RULE_FAMILIES,
@@ -40,6 +41,7 @@ import {
   type MonitoringReportChangeAssociation,
   type MonitoringReportCondition,
   type MonitoringReportCost,
+  type MonitoringReportLogCriterion,
   type MonitoringReportDailyCap,
   type MonitoringReportDataCollectionInput,
   type MonitoringReportConfigurationSource,
@@ -65,6 +67,9 @@ import {
   type MonitoringReportTopologyNodeKind,
   type MonitoringReportTopologyNode,
   type MonitoringReportTopology,
+  type MonitoringReportWorkspaceArchitecture,
+  type MonitoringReportWorkspaceArchitectureRow,
+  type MonitoringReportWorkspaceSourceGroup,
   type MonitoringReportObservedCoverage,
   type MonitoringReportResponse,
   type MonitoringReportRuleInventory,
@@ -563,6 +568,29 @@ function isMetricCriterion(value: unknown): value is MonitoringReportMetricCrite
   );
 }
 
+export function isMonitoringReportLogColumn(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z_%][A-Za-z0-9_ .%-]{0,127}$/.test(value) && value === value.trim();
+}
+
+function isLogCriterion(value: unknown): value is MonitoringReportLogCriterion {
+  const isDimension = (dimension: unknown): dimension is { name: string; operator: 'include' | 'exclude'; valueCount: number } =>
+    hasShape(dimension, ['name', 'operator', 'valueCount']) &&
+    isMonitoringReportLogColumn(dimension.name) &&
+    isOneOf(dimension.operator, ['include', 'exclude']) &&
+    isCount(dimension.valueCount) &&
+    dimension.valueCount > 0;
+  return (
+    hasShape(value, [], ['aggregation', 'measureColumn', 'operator', 'threshold', 'failingPeriods', 'dimensions']) &&
+    Object.values(value).some(field => field !== undefined) &&
+    (value.aggregation === undefined || isOneOf(value.aggregation, MONITORING_REPORT_LOG_AGGREGATIONS)) &&
+    isOptional(value.measureColumn, isMonitoringReportLogColumn) &&
+    (value.operator === undefined || isOneOf(value.operator, MONITORING_REPORT_COMPARISON_OPERATORS)) &&
+    isOptional(value.threshold, isFiniteNumber) &&
+    (value.failingPeriods === undefined || isFailingPeriods(value.failingPeriods)) &&
+    (value.dimensions === undefined || (isRows(value.dimensions, LIMITS.metricDimensions, isDimension) && value.dimensions.totalCount > 0))
+  );
+}
+
 function isRuleSignal(value: unknown): value is MonitoringReportRuleSignal {
   if (!isPlainRecord(value)) return false;
   const timing = ['windowSeconds', 'frequencySeconds', 'failingPeriods'];
@@ -579,8 +607,9 @@ function isRuleSignal(value: unknown): value is MonitoringReportRuleSignal {
     );
   if (value.kind === 'log-search')
     return (
-      hasShape(value, ['kind', 'tables'], timing) &&
+      hasShape(value, ['kind', 'tables'], [...timing, 'criteria']) &&
       isList(value.tables, LIMITS.logTables, (table): table is string => typeof table === 'string' && LOG_TABLE.test(table)) &&
+      (value.criteria === undefined || (isRows(value.criteria, LIMITS.logCriteria, isLogCriterion) && value.criteria.totalCount > 0)) &&
       validTiming
     );
   if (value.kind === 'activity-log') {
@@ -619,7 +648,7 @@ function isSettingComparison(value: unknown): value is MonitoringReportSettingCo
 function isRule(value: unknown): value is MonitoringReportRule {
   const required = ['id', 'name', 'family', 'state', 'detail', 'scope', 'actionGroupIds', 'matchedConditionIds', 'evidence'];
   if (
-    !hasShape(value, required, ['severity', 'signal', 'settingComparisons', 'activity']) ||
+    !hasShape(value, required, ['severity', 'signal', 'resolution', 'muteActionsDurationSeconds', 'settingComparisons', 'activity']) ||
     !isId(value.id) ||
     !isLabel(value.name) ||
     !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
@@ -631,6 +660,9 @@ function isRule(value: unknown): value is MonitoringReportRule {
     !isEvidence(value.evidence) ||
     (value.severity !== undefined && !isOneOf(value.severity, MONITORING_REPORT_SEVERITIES)) ||
     (value.signal !== undefined && (!isRuleSignal(value.signal) || value.signal.kind !== SIGNAL_KIND_BY_FAMILY[value.family])) ||
+    (value.resolution !== undefined &&
+      (!isOneOf(value.resolution, ['automatic', 'manual']) || !isOneOf(value.family, ['metric-rules', 'log-search-rules']))) ||
+    (value.muteActionsDurationSeconds !== undefined && (value.family !== 'log-search-rules' || !isSeconds(value.muteActionsDurationSeconds))) ||
     (value.activity !== undefined &&
       !(
         hasShape(value.activity, ['firedCount', 'openCount']) &&
@@ -655,6 +687,8 @@ function isRule(value: unknown): value is MonitoringReportRule {
     (value.state === 'unknown' &&
       value.actionGroupIds.length === 0 &&
       value.signal === undefined &&
+      value.resolution === undefined &&
+      value.muteActionsDurationSeconds === undefined &&
       value.severity === undefined &&
       value.scope.kind === 'unknown' &&
       settingComparisons === undefined &&
@@ -1224,23 +1258,83 @@ function isTopology(value: unknown, generatedAt: string): value is MonitoringRep
   });
 }
 
+const isWorkspaceRegion = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9]{1,39}$/.test(value) && value !== 'global';
+
+function isWorkspaceSourceGroup(value: unknown): value is MonitoringReportWorkspaceSourceGroup {
+  return (
+    hasShape(value, ['path', 'environment', 'evidence', 'count'], ['region']) &&
+    isOneOf(value.path, ['application-insights', 'diagnostic-settings', 'machine-agent']) &&
+    isOneOf(value.environment, ['production', 'non-production', 'unknown']) &&
+    isOneOf(value.evidence, ['configured', 'observed']) &&
+    (value.evidence === 'configured' || value.path === 'machine-agent') &&
+    isOptional(value.region, isWorkspaceRegion) &&
+    isCount(value.count) && value.count > 0
+  );
+}
+
+function isWorkspaceArchitectureRow(value: unknown): value is MonitoringReportWorkspaceArchitectureRow {
+  const isReview = (row: unknown): row is MonitoringReportWorkspaceArchitectureRow['reviews'][number] =>
+    hasShape(row, ['kind', 'actionId']) &&
+    isOneOf(row.kind, ['cross-region-routing', 'shared-environments', 'application-insights-consolidation']) && isId(row.actionId);
+  const isWorkspaceSpend = (spend: unknown): spend is NonNullable<MonitoringReportWorkspaceArchitectureRow['billedSpend']> =>
+    hasShape(spend, ['basis', 'provenance', 'window', 'amountMinor', 'minorUnitScale', 'currencyCode'], ['coverageDays']) &&
+    spend.basis === 'billed' && spend.provenance === 'billing-backed' && isWindow(spend.window) &&
+    Number.isSafeInteger(spend.amountMinor) && isOneOf(spend.minorUnitScale, [0, 1, 2, 3, 4]) &&
+    typeof spend.currencyCode === 'string' && CURRENCY_CODE.test(spend.currencyCode) &&
+    (spend.coverageDays === undefined || (isCount(spend.coverageDays) && spend.coverageDays > 0 && spend.coverageDays <= 30));
+  return (
+    hasShape(value, ['workspace', 'sources', 'applicationInsights', 'ruleIds', 'reviews', 'sentinel'], ['region', 'sentinelRecommendationId', 'billedSpend']) &&
+    isTarget(value.workspace) && value.workspace.kind === 'resource' &&
+    isOptional(value.region, isWorkspaceRegion) &&
+    isRows(value.sources, LIMITS.workspaceSourceGroups, isWorkspaceSourceGroup) &&
+    isUnique(value.sources.rows, row => `${row.path}:${row.region ?? ''}:${row.environment}:${row.evidence}`) &&
+    isRows(value.applicationInsights, LIMITS.workspaceArchitectureLinks, isTarget) &&
+    isUnique(value.applicationInsights.rows, row => row.id) &&
+    value.applicationInsights.rows.every(row => row.kind === 'resource') &&
+    isRows(value.ruleIds, LIMITS.workspaceArchitectureLinks, isId) && isUnique(value.ruleIds.rows, id => id) &&
+    isList(value.reviews, 3, isReview) && isUnique(value.reviews, row => row.kind) && isUnique(value.reviews, row => row.actionId) &&
+    isOptional(value.billedSpend, isWorkspaceSpend) &&
+    isOneOf(value.sentinel, ['confirmed', 'unverified']) &&
+    (value.sentinel === 'confirmed'
+      ? typeof value.sentinelRecommendationId === 'string' &&
+        /^[a-z0-9](?:[a-z0-9._-]{0,198}[a-z0-9])?$/i.test(value.sentinelRecommendationId) && !value.sentinelRecommendationId.includes('..')
+      : value.sentinelRecommendationId === undefined)
+  );
+}
+
+function isWorkspaceArchitecture(value: unknown): value is MonitoringReportWorkspaceArchitecture {
+  const keys = ['applicationInsights', 'diagnosticSettings', 'machineAssociations', 'heartbeat'] as const;
+  return (
+    hasShape(value, ['coverage', 'unresolvedRouteCount', 'workspaces', 'actions']) &&
+    hasShape(value.coverage, keys) &&
+    keys.every(key => isOneOf((value.coverage as JsonRecord)[key], ['complete', 'partial', 'stale', ...MONITORING_REPORT_UNOBSERVED_STATES])) &&
+    isCount(value.unresolvedRouteCount) &&
+    isRows(value.actions, LIMITS.workspaceArchitectureActions, isAction) &&
+    isUnique(value.actions.rows, row => row.id) &&
+    value.actions.rows.every(row => row.kind === 'verify' && row.findingId === undefined) &&
+    isRows(value.workspaces, LIMITS.architectureWorkspaces, isWorkspaceArchitectureRow) &&
+    isUnique(value.workspaces.rows, row => row.workspace.id)
+  );
+}
+
 function isScopeData(value: unknown, window: MonitoringReportWindow, generatedAt: string): value is MonitoringReportScopeData {
   if (
     !hasShape(
       value,
       ['baselineVersion', 'sources', 'ruleInventory', 'criticalConditions', 'findings', 'actions', 'activity', 'costs'],
-      ['conditions', 'rules', 'openAlerts', 'topology', 'processingRules']
+      ['conditions', 'rules', 'openAlerts', 'topology', 'processingRules', 'workspaceArchitecture']
     ) ||
     !isId(value.baselineVersion)
   )
     return false;
-  const { sources, ruleInventory, criticalConditions, findings, actions, activity, costs, conditions, rules, openAlerts, topology, processingRules } =
+  const { sources, ruleInventory, criticalConditions, findings, actions, activity, costs, conditions, rules, openAlerts, topology, processingRules, workspaceArchitecture } =
     value;
   if (
     (conditions !== undefined && (!isRows(conditions, LIMITS.conditions, isCondition) || !isUnique(conditions.rows, row => row.id))) ||
     (rules !== undefined && (!isRows(rules, LIMITS.rules, isRule) || !isUnique(rules.rows, row => row.id))) ||
     (openAlerts !== undefined && !isOpenAlerts(openAlerts, window)) ||
     (topology !== undefined && !isTopology(topology, generatedAt)) ||
+    (workspaceArchitecture !== undefined && !isWorkspaceArchitecture(workspaceArchitecture)) ||
     (processingRules !== undefined && !isProcessingRuleDetails(processingRules, generatedAt))
   )
     return false;
@@ -1266,6 +1360,8 @@ function isScopeData(value: unknown, window: MonitoringReportWindow, generatedAt
   const knownEvidenceSources = (row: { evidence: MonitoringReportEvidenceRef[] }) =>
     row.evidence.every(ref => ref.source === 'alert-instances' || sourceCoverage.has(ref.source));
   const hasObservation = (source: MonitoringReportSourceCoverage['source']) => sourceCoverage.get(source)?.observedAtUtc !== undefined;
+  const workspaceActionIds = new Set(workspaceArchitecture?.actions.rows.map(({ id }) => id));
+  const logRuleIds = new Set(rules?.rows.filter(row => row.family === 'log-search-rules').map(({ id }) => id));
   return (
     ruleInventory.every(
       row => (row.inventoryCount === undefined || hasObservation('inventory')) && (row.definitions === undefined || hasObservation(row.family))
@@ -1291,6 +1387,9 @@ function isScopeData(value: unknown, window: MonitoringReportWindow, generatedAt
     (openAlerts === undefined || sharesAlertObservation(openAlerts, activity)) &&
     (processingRules?.data === undefined || hasObservation('processing-rules')) &&
     resolvesProcessingRules(processingRules?.data, findings.rows) &&
+    (!workspaceArchitecture || (workspaceArchitecture.actions.rows.every(knownEvidenceSources) && workspaceArchitecture.workspaces.rows.every(row =>
+      row.reviews.every(({ actionId }) => workspaceActionIds.has(actionId)) && row.ruleIds.rows.every(id => logRuleIds.has(id))
+    ))) &&
     isConsistentMapAndRules(rules, topology, findings.rows, activity, openAlerts, knownEvidenceSources, hasObservation) &&
     resolvesConditions(conditions, findings.rows, rules)
   );
@@ -1446,6 +1545,7 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
   const topology = value.report.topology;
   if (!topology) return false;
   const nodeIds = new Set(topology.nodes.rows.filter(node => node.kind !== 'resource-group').map(node => node.id));
+  const workspaceArchitectureIds = new Set(value.report.workspaceArchitecture?.workspaces.rows.flatMap(row => [row.workspace.id, ...row.applicationInsights.rows.map(app => app.id)]));
   const reportScopeId = value.scope.providerScopeId.toLowerCase();
   return (
     isList(
@@ -1455,6 +1555,7 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
         hasShape(entry, ['nodeId', 'scope']) &&
         isId(entry.nodeId) &&
         nodeIds.has(entry.nodeId) &&
+        !workspaceArchitectureIds.has(entry.nodeId) &&
         isScope(entry.scope) &&
         entry.scope.providerScopeId.toLowerCase() !== reportScopeId
     ) && isUnique(value.externalTopologyScopes, entry => entry.nodeId)
