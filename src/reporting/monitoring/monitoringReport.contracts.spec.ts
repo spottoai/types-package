@@ -3,6 +3,9 @@ import {
   isMonitoringReportResponse,
   isMonitoringLiveOpenAlertsResponse,
   type MonitoringLiveOpenAlertsResponse,
+  type MonitoringReportActionGroupReceiver,
+  type MonitoringReportDataCollectionInput,
+  type MonitoringReportDetail,
   type MonitoringReportObservedOpenAlerts,
   type MonitoringReportRuleSignal,
   type MonitoringReportTopologyEdge,
@@ -89,3 +92,31 @@ void resourceWithoutPath;
 void groupWithoutRouting;
 void fallbackWithoutReason;
 void unavailableWithObservation;
+
+const emailReceiver: MonitoringReportActionGroupReceiver = {
+  type: 'email',
+  destination: { kind: 'email-domain', domain: 'example.invalid' },
+  useCommonAlertSchema: true,
+};
+
+// @ts-expect-error Telephone receiver destinations have no display field.
+const phoneReceiver: MonitoringReportActionGroupReceiver = { type: 'sms', destination: { kind: 'email-domain', domain: 'example.invalid' } };
+
+const deniedIngestion: NonNullable<Extract<MonitoringReportTopologyNode, { kind: 'workspace' }>['workspaceSettings']> = {
+  billableIngestion: { coverage: { state: 'permission-denied' } },
+};
+
+// @ts-expect-error A denied read cannot carry observed data, even an empty list.
+const deniedData: MonitoringReportDetail<string[]> = { coverage: { state: 'permission-denied' }, data: [] };
+
+const performanceInput: MonitoringReportDataCollectionInput = {
+  kind: 'performance-counters',
+  samplingIntervalSeconds: 10,
+  counterSpecifierCount: 40,
+};
+
+void emailReceiver;
+void phoneReceiver;
+void deniedIngestion;
+void deniedData;
+void performanceInput;

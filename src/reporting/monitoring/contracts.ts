@@ -32,6 +32,15 @@ export const MONITORING_REPORT_LIMITS = {
   groupMembers: 100,
   topologyMembers: 1200,
   dataStreams: 12,
+  actionGroupReceivers: 50,
+  workspaceTables: 50,
+  workspaceIngestionDays: 31,
+  traceSeverityDays: 7,
+  topologyDetailRows: 2000,
+  processingRules: 100,
+  processingRuleRecurrences: 16,
+  dataCollectionInputs: 30,
+  eventChannels: 30,
 } as const;
 
 export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
@@ -133,6 +142,8 @@ export interface MonitoringReportRouting {
   suppression: 'suppressed' | 'not-suppressed' | 'unknown';
   /** Authorized destination types only. Unknown channels remain absent. */
   channels?: MonitoringReportChannel[];
+  /** Processing rules proved applicable to this route evaluation. */
+  processingRuleIds?: ReportBoundedRows<string>;
   delivery: { state: 'unverified' } | { state: 'verified'; method: 'route-test' | 'condition-to-response-test' | 'receipt'; verifiedAtUtc: string };
 }
 
@@ -458,6 +469,184 @@ export type MonitoringReportTopologyRouting =
   | { state: 'disabled'; channels?: MonitoringReportChannel[] }
   | { state: 'referenced' | 'unverified'; channels?: never };
 
+/** The exact evidence and freshness of one independently collected detail. */
+export type MonitoringReportDetail<T, Observation extends MonitoringReportObservedCoverage = MonitoringReportObservedCoverage> =
+  | { coverage: Observation; data: T }
+  | { coverage: MonitoringReportUnobservedCoverage; data?: never };
+
+type MonitoringReportWindowedDetail<T> = MonitoringReportDetail<T, MonitoringReportObservedCoverage & { observedWindow: MonitoringReportWindow }>;
+
+export const MONITORING_REPORT_RECEIVER_CHANNELS = {
+  email: 'email',
+  'arm-role': 'email',
+  sms: 'sms',
+  voice: 'voice',
+  'azure-app-push': 'push',
+  webhook: 'webhook',
+  'secure-webhook': 'webhook',
+  itsm: 'service-desk',
+  'event-hub': 'event-stream',
+  'automation-runbook': 'automation',
+  'azure-function': 'automation',
+  'logic-app': 'automation',
+} as const satisfies Record<string, MonitoringReportChannel>;
+
+export type MonitoringReportReceiverType = keyof typeof MONITORING_REPORT_RECEIVER_CHANNELS;
+
+type MonitoringReportReceiverDestination =
+  | { kind: 'email-domain'; domain: string }
+  | { kind: 'webhook-host'; host: string }
+  | { kind: 'azure-resource'; name: string };
+
+/** Configured receiver display metadata. It has no addresses, phone numbers, full URLs or credentials. */
+export type MonitoringReportActionGroupReceiver = {
+  /** Azure display label, omitted unless safe to show. */
+  label?: string;
+  /** Receiver enablement when Azure reports it. The group can also be disabled independently. */
+  state?: 'enabled' | 'disabled' | 'unknown';
+  /** Absent if Azure did not return a setting for this receiver. */
+  useCommonAlertSchema?: boolean;
+} & (
+  | { type: 'email'; destination?: Extract<MonitoringReportReceiverDestination, { kind: 'email-domain' }> }
+  | { type: 'webhook' | 'secure-webhook'; destination?: Extract<MonitoringReportReceiverDestination, { kind: 'webhook-host' }> }
+  | {
+      type: 'automation-runbook' | 'azure-function' | 'logic-app' | 'event-hub';
+      destination?: Extract<MonitoringReportReceiverDestination, { kind: 'azure-resource' }>;
+    }
+  | { type: 'arm-role' | 'sms' | 'voice' | 'azure-app-push' | 'itsm'; destination?: never }
+);
+
+export type MonitoringReportActionGroupReceivers = MonitoringReportDetail<{
+  /** Counts describe observed receiver definitions, including omitted detail rows. */
+  counts: { channel: MonitoringReportChannel; count: number }[];
+  /** Authorized views may show safe detail. Shared exports use counts by default. */
+  details?: ReportBoundedRows<MonitoringReportActionGroupReceiver>;
+}>;
+
+/** An absent cap is unknown. `uncapped` is a verified setting. GB are decimal. */
+export type MonitoringReportDailyCap = { state: 'configured'; dailyQuotaGB: number } | { state: 'uncapped'; dailyQuotaGB?: never };
+
+export const MONITORING_REPORT_WORKSPACE_INGESTION_STATUSES = [
+  'respect-quota',
+  'approaching-quota',
+  'over-quota',
+  'force-on',
+  'force-off',
+  'subscription-suspended',
+] as const;
+
+export interface MonitoringReportWorkspaceConfiguration {
+  pricingTier?: string;
+  defaultRetentionDays?: number;
+  dailyCap?: MonitoringReportDailyCap;
+  /** Status at the observation timestamp. It does not measure a frequency or duration. */
+  ingestionStatus?: (typeof MONITORING_REPORT_WORKSPACE_INGESTION_STATUSES)[number];
+}
+
+export const MONITORING_REPORT_WORKSPACE_TABLE_PLANS = ['analytics', 'basic', 'auxiliary'] as const;
+
+export interface MonitoringReportWorkspaceTable {
+  name: string;
+  plan?: (typeof MONITORING_REPORT_WORKSPACE_TABLE_PLANS)[number];
+  /** Effective interactive retention, after applying any workspace default. */
+  retentionDays?: number;
+  totalRetentionDays?: number;
+}
+
+export interface MonitoringReportWorkspaceTableIngestion {
+  name: string;
+  /** Billable ingestion volume in decimal GB for the enclosing observation window. */
+  billableIngestionGB: number;
+}
+
+export interface MonitoringReportWorkspaceSettings {
+  configuration?: MonitoringReportDetail<MonitoringReportWorkspaceConfiguration>;
+  tables?: MonitoringReportDetail<ReportBoundedRows<MonitoringReportWorkspaceTable>>;
+  /** Workspace Usage rows are independent of the current table definitions. Join by table name. */
+  billableIngestion?: MonitoringReportWindowedDetail<ReportBoundedRows<MonitoringReportWorkspaceTableIngestion>>;
+}
+
+export const MONITORING_REPORT_TRACE_SEVERITIES = ['verbose', 'information', 'warning', 'error', 'critical', 'unknown'] as const;
+
+export interface MonitoringReportTraceSeverity {
+  severity: (typeof MONITORING_REPORT_TRACE_SEVERITIES)[number];
+  recordCount: number;
+  billableBytes: number;
+}
+
+export interface MonitoringReportApplicationInsightsSettings {
+  configuration?: MonitoringReportDetail<{
+    /** Azure component ingestion sampling. No assumption about application or SDK sampling. */
+    ingestionSamplingPercentage?: number;
+    /** The component property. Effective workspace-based retention comes from its workspace tables. */
+    componentRetentionDays?: number;
+  }>;
+  /** The component's own cap, independent of the workspace cap. */
+  dailyCap?: MonitoringReportDetail<MonitoringReportDailyCap>;
+  /** Aggregate AppTraces rows attributed to this component for at most seven days. */
+  traceSeverity?: MonitoringReportWindowedDetail<ReportBoundedRows<MonitoringReportTraceSeverity>>;
+}
+
+export const MONITORING_REPORT_PROCESSING_WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+
+export type MonitoringReportProcessingRecurrence = {
+  /** Local time in the enclosing schedule's time zone. Both absent means all day. */
+  startTime?: string;
+  endTime?: string;
+} & (
+  | { kind: 'daily' }
+  | { kind: 'weekly'; daysOfWeek: (typeof MONITORING_REPORT_PROCESSING_WEEKDAYS)[number][] }
+  | { kind: 'monthly'; daysOfMonth: number[] }
+);
+
+export type MonitoringReportProcessingSchedule =
+  | { kind: 'always' | 'unverified' }
+  | ({ kind: 'one-time' } & ({ effectiveFromUtc: string; effectiveUntilUtc?: string } | { effectiveFromUtc?: string; effectiveUntilUtc: string }))
+  | {
+      kind: 'recurring';
+      /** Azure schedule time zone, which can be a Windows time zone name. */
+      timeZone: string;
+      effectiveFromUtc?: string;
+      effectiveUntilUtc?: string;
+      recurrences: ReportBoundedRows<MonitoringReportProcessingRecurrence>;
+    };
+
+export interface MonitoringReportProcessingTarget {
+  kind: 'subscription' | 'resource-group' | 'resource';
+  id: string;
+  label: string;
+}
+
+export type MonitoringReportProcessingScope = { kind: 'unknown' } | { kind: 'targets'; targets: ReportBoundedRows<MonitoringReportProcessingTarget> };
+
+export interface MonitoringReportProcessingRule {
+  id: string;
+  name: string;
+  state: 'enabled' | 'disabled' | 'unknown';
+  scope: MonitoringReportProcessingScope;
+  action?: { kind: 'suppress-notifications' } | { kind: 'add-action-groups'; actionGroupIds: ReportBoundedRows<string> };
+  /** Zero for a known scope-only rule. Absent when filter configuration is unknown. */
+  filterCount?: number;
+  schedule: MonitoringReportProcessingSchedule;
+}
+
+export const MONITORING_REPORT_WINDOWS_EVENT_LEVELS = ['log-always', 'critical', 'error', 'warning', 'information', 'verbose'] as const;
+export const MONITORING_REPORT_SYSLOG_LEVELS = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'] as const;
+
+export type MonitoringReportDataCollectionInput = {
+  label?: string;
+  streams?: string[];
+} & (
+  | { kind: 'performance-counters'; samplingIntervalSeconds: number; counterSpecifierCount: number }
+  | {
+      kind: 'windows-event-logs';
+      queryCount: number;
+      /** Channels and levels that could be identified without publishing the XPath. */
+      channels?: ReportBoundedRows<{ name: string; levels?: (typeof MONITORING_REPORT_WINDOWS_EVENT_LEVELS)[number][] }>;
+    }
+  | { kind: 'syslog'; facilities?: string[]; levels?: (typeof MONITORING_REPORT_SYSLOG_LEVELS)[number][] }
+);
+
 export type MonitoringReportTopologyNode = {
   /** Resource and subscription nodes reuse the report target ID for that entity. */
   id: string;
@@ -480,9 +669,15 @@ export type MonitoringReportTopologyNode = {
       /** Retained members use their individual report target IDs and share this group's edges. */
       members: ReportBoundedRows<MonitoringReportTarget & { kind: 'resource' }>;
     }
-  | { kind: 'telemetry-component' | 'workspace' | 'data-collection-rule'; resourceType?: string }
+  | { kind: 'telemetry-component'; resourceType?: string; applicationInsightsSettings?: MonitoringReportApplicationInsightsSettings }
+  | { kind: 'workspace'; resourceType?: string; workspaceSettings?: MonitoringReportWorkspaceSettings }
+  | {
+      kind: 'data-collection-rule';
+      resourceType?: string;
+      collectionSettings?: MonitoringReportDetail<ReportBoundedRows<MonitoringReportDataCollectionInput>>;
+    }
   | { kind: 'alert-rule'; ruleId?: string }
-  | { kind: 'action-group'; routing: MonitoringReportTopologyRouting }
+  | { kind: 'action-group'; routing: MonitoringReportTopologyRouting; receivers?: MonitoringReportActionGroupReceivers }
   | { kind: 'diagnostic-destination'; resourceType?: string; destinationKind: 'storage' | 'event-hub' | 'partner' }
 );
 
@@ -525,6 +720,8 @@ export interface MonitoringReportScopeData {
   openAlerts?: MonitoringReportOpenAlerts;
   /** Optional: the monitoring map. */
   topology?: MonitoringReportTopology;
+  /** Routing configuration. Per-finding applicability is expressed separately. */
+  processingRules?: MonitoringReportDetail<ReportBoundedRows<MonitoringReportProcessingRule>>;
 }
 
 export interface MonitoringReportEvidenceBinding {

@@ -318,9 +318,195 @@ const mapActivity = {
 };
 const mapReport = { sources: mapSources, rules: rows(ruleOne, inventoryOnly), activity: mapActivity, openAlerts, topology };
 
+const detailCoverage = { state: 'complete', observedAtUtc: at, generationId: 'detail-one' };
+const detail = data => ({ coverage: detailCoverage, data });
+const windowedDetail = (data, fromInclusive) => ({
+  coverage: { ...detailCoverage, observedWindow: { fromInclusive, throughExclusive: at } },
+  data,
+});
+const receiver = {
+  type: 'email',
+  label: 'On-call',
+  state: 'disabled',
+  destination: { kind: 'email-domain', domain: 'example.invalid' },
+  useCommonAlertSchema: true,
+};
+const receiverData = { counts: [{ channel: 'email', count: 1 }], details: rows(receiver) };
+const workspaceSettings = {
+  configuration: detail({
+    pricingTier: 'PerGB2018',
+    defaultRetentionDays: 395,
+    dailyCap: { state: 'configured', dailyQuotaGB: 1 },
+    ingestionStatus: 'over-quota',
+  }),
+  tables: detail(rows({ name: 'Perf', plan: 'analytics', retentionDays: 30, totalRetentionDays: 395 })),
+  billableIngestion: windowedDetail(rows({ name: 'Perf', billableIngestionGB: 26.309 }), '2026-10-31T12:00:00.000Z'),
+};
+const applicationInsightsSettings = {
+  configuration: detail({ ingestionSamplingPercentage: 95, componentRetentionDays: 90 }),
+  dailyCap: detail({ state: 'uncapped' }),
+  traceSeverity: windowedDetail(rows({ severity: 'information', recordCount: 2048, billableBytes: 2048000 }), '2026-11-24T12:00:00.000Z'),
+};
+const collectionSettings = detail(
+  rows(
+    { kind: 'performance-counters', streams: ['Microsoft-Perf'], samplingIntervalSeconds: 10, counterSpecifierCount: 40 },
+    {
+      kind: 'windows-event-logs',
+      queryCount: 2,
+      channels: rows({ name: 'Microsoft-Windows-TaskScheduler/Operational', levels: ['warning', 'error'] }),
+    }
+  )
+);
+const processingRule = {
+  id: 'quiet-maintenance',
+  name: 'Quiet during maintenance',
+  state: 'enabled',
+  scope: {
+    kind: 'targets',
+    targets: rows(
+      { kind: 'resource-group', id: 'rg-checkout', label: 'Checkout' },
+      { kind: 'resource-group', id: 'rg-backoffice', label: 'Back office' },
+      appTarget
+    ),
+  },
+  action: { kind: 'suppress-notifications' },
+  filterCount: 0,
+  schedule: {
+    kind: 'recurring',
+    timeZone: 'AUS Eastern Standard Time',
+    recurrences: rows({ kind: 'weekly', daysOfWeek: ['saturday'], startTime: '22:00:00', endTime: '02:00:00' }),
+  },
+};
+const detailSources = [
+  ...mapSources.filter(({ source }) => source !== 'action-groups' && source !== 'processing-rules'),
+  { source: 'action-groups', coverage: detailCoverage },
+  { source: 'processing-rules', coverage: detailCoverage },
+];
+const detailedNodes = [
+  ...topology.nodes.rows.map(node => {
+    if (node.kind === 'workspace') return { ...node, workspaceSettings };
+    if (node.kind === 'telemetry-component') return { ...node, applicationInsightsSettings };
+    if (node.kind === 'action-group') return { ...node, routing: { state: 'configured', channels: ['email'] }, receivers: detail(receiverData) };
+    return node;
+  }),
+  { id: 'dcr-vms', kind: 'data-collection-rule', label: 'VM collection', collectionSettings },
+];
+
 for (const [format, api] of Object.entries({ esm, cjs })) {
   const { isMonitoringReportEvidence, isMonitoringReportResponse, isMonitoringLiveOpenAlertsResponse } = api;
   const accepts = report => isMonitoringReportEvidence(withReport({ ...mapReport, ...report }), binding);
+  const withNodes = (kind, patch) => ({
+    ...topology,
+    nodes: rows(...detailedNodes.map(node => (node.kind === kind ? { ...node, ...patch } : node))),
+  });
+
+  test(`${format} accepts independent settings and observation blocks in stored and public reports`, () => {
+    const enriched = { ...mapReport, sources: detailSources, topology: withNodes(), processingRules: detail(rows(processingRule)) };
+    assert.equal(accepts(enriched), true);
+    assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...enriched })), true);
+    const denied = { coverage: { state: 'permission-denied' } };
+    const report = {
+      ...enriched,
+      topology: withNodes('workspace', { workspaceSettings: { ...workspaceSettings, billableIngestion: denied } }),
+    };
+    assert.equal(accepts(report), true);
+    assert.equal(
+      accepts({ ...report, topology: withNodes('workspace', { workspaceSettings: { billableIngestion: { ...denied, data: rows() } } }) }),
+      false
+    );
+    assert.equal(accepts({ ...report, topology: withNodes('alert-rule', { workspaceSettings }) }), false);
+  });
+
+  test(`${format} validates receiver counts and keeps contact details out`, () => {
+    const acceptsReceivers = (data, routing) =>
+      accepts({
+        sources: detailSources,
+        topology: withNodes('action-group', { receivers: detail(data), ...(routing ? { routing } : {}) }),
+      });
+    assert.equal(acceptsReceivers({ counts: receiverData.counts }), true);
+    assert.equal(acceptsReceivers({ counts: [{ channel: 'sms', count: 1 }] }), false);
+    assert.equal(acceptsReceivers(receiverData, { state: 'referenced' }), false);
+    assert.equal(accepts({ topology: withNodes(), sources: detailSources.filter(row => row.source !== 'action-groups') }), false);
+    for (const candidate of [
+      { ...receiver, label: 'admin@example.invalid' },
+      { ...receiver, label: '+61 1234 5678' },
+      { ...receiver, label: '\u0660\u0662\u0661 \u0661\u0662\u0663 \u0664\u0665\u0666\u0667' },
+      { ...receiver, state: 'delivered' },
+      { ...receiver, destination: { kind: 'email-domain', domain: 'admin@example.invalid' } },
+      { type: 'webhook', destination: { kind: 'webhook-host', host: 'https://example.invalid/hook?sig=private' } },
+      { type: 'logic-app', destination: { kind: 'azure-resource', name: '/subscriptions/private/resourceGroups/rg' } },
+      { ...receiver, address: 'admin@example.invalid' },
+      { ...receiver, type: 'constructor' },
+    ]) {
+      const counts = [{ channel: candidate.type === 'webhook' ? 'webhook' : candidate.type === 'logic-app' ? 'automation' : 'email', count: 1 }];
+      assert.equal(acceptsReceivers({ counts, details: rows(candidate) }), false);
+    }
+    assert.equal(acceptsReceivers({ ...receiverData, counts: [{ channel: 'sms', count: 1 }] }), false);
+    assert.equal(acceptsReceivers({ ...receiverData, counts: [{ channel: 'email', count: 2 }] }), false);
+  });
+
+  test(`${format} requires bounded windows, valid settings and aggregate-only telemetry`, () => {
+    const acceptsWorkspace = patch =>
+      accepts({ sources: detailSources, topology: withNodes('workspace', { workspaceSettings: { ...workspaceSettings, ...patch } }) });
+    assert.equal(acceptsWorkspace({ billableIngestion: detail(rows()) }), false);
+    assert.equal(acceptsWorkspace({ billableIngestion: windowedDetail(rows(), '2026-10-30T00:00:00.000Z') }), false);
+    assert.equal(
+      acceptsWorkspace({ billableIngestion: windowedDetail(rows({ name: 'Perf', billableIngestionGB: -1 }), '2026-11-01T00:00:00.000Z') }),
+      false
+    );
+    assert.equal(acceptsWorkspace({ tables: detail(rows({ name: 'Perf', retentionDays: 90, totalRetentionDays: 30 })) }), false);
+    assert.equal(acceptsWorkspace({ tables: detail(rows({ name: 'Perf', plan: 'analytics' }, { name: 'perf', plan: 'basic' })) }), false);
+    assert.equal(acceptsWorkspace({ configuration: detail({ dailyCap: { state: 'uncapped', dailyQuotaGB: 0 } }) }), false);
+    assert.equal(
+      acceptsWorkspace({
+        configuration: { ...workspaceSettings.configuration, coverage: { ...detailCoverage, observedAtUtc: '2026-12-04T00:00:00.000Z' } },
+      }),
+      false
+    );
+
+    const acceptsComponent = patch =>
+      accepts({
+        sources: detailSources,
+        topology: withNodes('telemetry-component', {
+          applicationInsightsSettings: { ...applicationInsightsSettings, ...patch },
+        }),
+      });
+    const trace = applicationInsightsSettings.traceSeverity.data.rows[0];
+    for (const patch of [{ message: 'private log text' }, { severity: 'debug' }, { recordCount: 0 }]) {
+      assert.equal(acceptsComponent({ traceSeverity: windowedDetail(rows({ ...trace, ...patch }), '2026-11-24T12:00:00.000Z') }), false);
+    }
+    assert.equal(acceptsComponent({ traceSeverity: windowedDetail(rows(trace), '2026-11-23T00:00:00.000Z') }), false);
+    assert.equal(acceptsComponent({ configuration: detail({ ingestionSamplingPercentage: 101 }) }), false);
+    assert.equal(
+      accepts({
+        sources: detailSources,
+        topology: withNodes('data-collection-rule', {
+          collectionSettings: detail(rows({ kind: 'windows-event-logs', queryCount: 1, xPathQueries: ['System!*'] })),
+        }),
+      }),
+      false
+    );
+  });
+
+  test(`${format} qualifies processing rules separately from their applicability to findings`, () => {
+    const finding = fixture.report.findings.rows[0];
+    const withRule = (rule, id = rule.id) => ({
+      sources: detailSources,
+      processingRules: detail(rows(rule)),
+      findings: rows({ ...finding, routing: { ...finding.routing, processingRuleIds: rows(id) } }),
+    });
+    assert.equal(accepts(withRule(processingRule)), true);
+    assert.equal(accepts(withRule({ ...processingRule, action: { kind: 'add-action-groups', actionGroupIds: rows('ag-app-alerts') } })), true);
+    assert.equal(accepts(withRule(processingRule, 'missing-rule')), false);
+    assert.equal(accepts(withRule({ ...processingRule, state: 'disabled' })), false);
+    assert.equal(accepts(withRule({ ...processingRule, action: undefined })), false);
+    assert.equal(accepts(withRule({ ...processingRule, schedule: { kind: 'unverified' } })), false);
+    assert.equal(accepts(withRule({ ...processingRule, scope: { kind: 'targets', targets: rows(appTarget, appTarget) } })), false);
+    assert.equal(accepts(withRule({ ...processingRule, schedule: { kind: 'one-time', effectiveUntilUtc: at } })), true);
+    assert.equal(accepts(withRule({ ...processingRule, schedule: { kind: 'one-time', effectiveFromUtc: at, effectiveUntilUtc: at } })), false);
+    assert.equal(accepts({ ...withRule(processingRule), sources: mapSources.filter(row => row.source !== 'processing-rules') }), false);
+  });
+
   const edge = (patch, index = 0) => ({
     topology: { ...topology, edges: rows(...topology.edges.rows.map((row, i) => (i === index ? { ...row, ...patch } : row))) },
   });

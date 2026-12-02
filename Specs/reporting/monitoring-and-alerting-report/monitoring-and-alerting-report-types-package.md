@@ -64,8 +64,8 @@ and are designed in the
   and fired and open counts. A structured setting comparison replaces
   sentence parsing for variance. Metric summaries carry bounded criteria
   and their dimension filters. Publish only display-safe filter values and
-  count withheld values as omitted. Query text and receiver fields stay in
-  their protected sources.
+  count withheld values as omitted. Query text and raw receiver values
+  stay in their protected sources.
 - `openAlerts`: bounded rows with instance and rule references, target,
   severity, and start and last-change times. A row needs a firing condition
   or a new or acknowledged response. Condition, response and
@@ -119,6 +119,62 @@ Roll out reader-first because version one rejects unknown keys: publish
 validators that accept the optional sections, adopt them in the API and
 Portal, then let the engine write them.
 
+## Receiver, telemetry and processing rule details
+
+The optional detail blocks have their own coverage and generation. A read
+that was denied or unavailable carries that state without data. A partial
+or stale read preserves its reason and observation. Complete empty lists
+represent checked sources that returned zero rows. Bounds and omitted
+counts apply to stored and projected rows.
+
+- Action group nodes can carry `receivers`. The report counts configured
+  receivers by channel from an observed action group definition. Each
+  retained row can show its type, safe display label, enablement state,
+  common alert schema setting, and an email domain, webhook hostname or
+  Azure resource name where appropriate. Counts include disabled receivers.
+  Shared exports use channel counts by default. The API
+  checks the owning scope before returning external receiver details or
+  derived conclusions. Receiver configuration and tested delivery remain
+  separate evidence.
+- Workspace nodes can carry `workspaceSettings`. Configuration records the
+  pricing tier, default retention, daily cap and Azure ingestion status at
+  the read time. Table definitions carry plan and effective interactive and
+  total retention. `billableIngestion` carries workspace Usage totals by
+  table in decimal GB, with the actual UTC window of at most 31 days. Join
+  names case-insensitively to current table definitions. A cap status
+  describes the read instant. Billable GB measures volume.
+- Application Insights nodes can carry `applicationInsightsSettings`.
+  The component's ingestion sampling percentage and retention property are
+  independent of its daily cap. A workspace-based component uses its
+  workspace table settings for effective retention. `traceSeverity`
+  reports AppTraces record counts and billable bytes by severity for an
+  actual UTC window of at most seven days. The producer attributes rows to
+  the component before aggregation. The observed severity mix describes
+  ingested telemetry. App and SDK settings are outside this contract.
+- Data collection rule nodes can carry `collectionSettings`. Performance
+  inputs show the sampling interval and number of configured counter
+  specifiers. A specifier can expand to multiple counters. Windows event
+  inputs show a query count and known channels and levels. Syslog inputs
+  can show facilities and levels. Streams identify the configured output.
+  Collection settings and workspace usage are independent evidence, so a
+  shared stream alone cannot establish which rule caused a volume of data.
+- `processingRules` records the observed scope, state, known filter count,
+  action and schedule of Azure alert processing rules. Azure can suppress
+  notifications or add action groups. A rule can scope multiple resource
+  groups and individual resources together. Schedules support one-time UTC
+  windows and daily, weekly or monthly local recurrence in the provider's
+  time zone. Unresolved schedule evidence is unverified. Findings can
+  reference the enabled rules proved applicable to the evaluated route
+  through `routing.processingRuleIds`. The engine evaluates scope, filters,
+  time and overlapping rules before classifying suppression or routing.
+  Service Health alerts are outside alert processing rules. The API applies
+  the owning-scope check to groups added by processing rules and to routing
+  conclusions derived from those groups.
+
+Raw destinations, addresses, phone numbers, credential-bearing URLs, XPath,
+queries and trace messages stay in the protected source. Optional blocks
+let readers accept previous scans while Cloud Engine adopts the new fields.
+
 ## Publication and compatibility
 
 The contracts live in `src/reporting/monitoring/` and are exported from the
@@ -143,7 +199,8 @@ includes inventory-only log rules, unverified delivery, historical disabled
 history and a retail estimate. `npm run build` compiles the types for package
 consumers. `npm run check:monitoring-report-contracts` exercises real root
 exports in ESM and CommonJS, including stale history, empty observations,
-generation mismatch, private fields and monetary evidence. It also covers the map,
-condition, map, rule inventory and open-alert sections: condition references, inventory-only limits, query-text
-rejection, edge direction and evidence, denied sources, unresolved rule
-references and the live response fallback.
+generation mismatch, private fields and monetary evidence. It covers
+condition references, inventory-only limits, query-text rejection, edge
+direction and evidence, denied sources, unresolved rules and the live
+response fallback. It also checks receiver counts and redaction, independent
+observation windows, aggregate-only telemetry, and processing rule references.

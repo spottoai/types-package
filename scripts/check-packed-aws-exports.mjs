@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { packedArtifactFilename } from './packed-artifact.mjs';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const currencyConversionFixture = JSON.parse(await readFile(join(packageRoot, 'fixtures/currency-conversion.json'), 'utf8'));
@@ -488,10 +489,7 @@ const tempRoot = await mkdtemp(join(tmpdir(), 'spotto-types-package-'));
 try {
   run(npmCommand, ['run', 'build'], packageRoot);
   const packOutput = run(npmCommand, ['pack', '--ignore-scripts', '--json', '--pack-destination', tempRoot], packageRoot, true);
-  const [packedArtifact] = JSON.parse(packOutput);
-  if (!packedArtifact?.filename) {
-    throw new Error('npm pack did not return an artifact filename.');
-  }
+  const archive = join(tempRoot, packedArtifactFilename(packOutput));
 
   const consumerRoot = join(tempRoot, 'consumer');
   await mkdir(consumerRoot, { recursive: true });
@@ -580,7 +578,7 @@ try {
 
   run(
     npmCommand,
-    ['install', '--ignore-scripts', '--no-save', '--package-lock=false', '--legacy-peer-deps', join(tempRoot, packedArtifact.filename)],
+    ['install', '--ignore-scripts', '--no-save', '--package-lock=false', '--legacy-peer-deps', archive],
     consumerRoot
   );
   run(

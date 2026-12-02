@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { packedArtifactFilename } from './packed-artifact.mjs';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 let archive = process.argv[2];
@@ -19,9 +20,8 @@ const run = (command, args, cwd = fixtureRoot) => {
 try {
   if (!archive) {
     const npmCli = process.env.npm_execpath ?? join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    const [packed] = JSON.parse(run(process.execPath, [npmCli, 'pack', '--ignore-scripts', '--json', '--pack-destination', fixtureRoot], packageRoot));
-    assert.ok(packed?.filename, 'npm pack must produce a contract artifact');
-    archive = join(fixtureRoot, packed.filename);
+    const packed = run(process.execPath, [npmCli, 'pack', '--ignore-scripts', '--json', '--pack-destination', fixtureRoot], packageRoot);
+    archive = join(fixtureRoot, packedArtifactFilename(packed));
   }
   await mkdir(consumerPackage, { recursive: true });
   run('tar', ['-xzf', resolve(archive), '-C', consumerPackage, '--strip-components=1']);
