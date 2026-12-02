@@ -145,6 +145,13 @@ export type AwsEstateBillingExport<TDefinitionAccountId extends string = string>
   | AwsEstateCurBillingExport
   | AwsEstateDataExportsBillingExport<TDefinitionAccountId>;
 
+/** The first UTC billing month owned by the current source in an explicit payer cutover. */
+export interface AwsEstateBillingPeriodSelection {
+  kind: 'current' | 'historical';
+  /** YYYY-MM. The current export owns this month and the historical report owns earlier months. */
+  cutoverMonth: string;
+}
+
 /**
  * One billing export used by an estate. Definition, payer, storage, and access
  * identities are explicit because large AWS estates can split these roles
@@ -169,6 +176,8 @@ export interface AwsEstateBillingSource<
   storageRoleAccountId: TStorageRoleAccountId;
   export: AwsEstateBillingExport<TDefinitionRoleAccountId>;
   coverage: AwsEstateBillingCoverage<TAccountId>;
+  /** Present on both sources when an estate pairs an ongoing export with legacy billing history. */
+  billingPeriodSelection?: AwsEstateBillingPeriodSelection;
   enabled: boolean;
 }
 
