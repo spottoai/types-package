@@ -20,6 +20,7 @@ export type WorkItemSourceType =
   | 'commitments-renewal'
   | 'governance-finding'
   | 'governance-policy-assignment'
+  | 'monitoring-action'
   | 'governance-policy-exemption'
   | 'governance-rbac-assignment'
   | 'governance-privileged-assignment'

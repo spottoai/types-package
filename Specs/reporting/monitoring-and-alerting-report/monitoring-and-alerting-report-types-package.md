@@ -123,6 +123,20 @@ Roll out reader-first because version one rejects unknown keys: publish
 validators that accept the optional sections, adopt them in the API and
 Portal, then let the engine write them.
 
+## Coverage and alert activity comparison
+
+Optional `coverageSummary` counts all assessed findings, including omitted
+rows. Optional `previousScan` identifies a prior completed generation with
+comparable coverage counts or an alert count and its observation window.
+Field absence represents unavailable comparison evidence. The report's
+billing periods remain independent of scan comparisons.
+
+Rule activity can include optional counts for new and acknowledged responses,
+active stateful conditions, resolved alerts and known suppression. These
+counts use the report's observed alert window and are independent of the
+open-alert rows retained for display. Reported suppression is limited to
+instances with suppression evidence.
+
 ## Workspace architecture
 
 `workspaceArchitecture` is optional in storage and the authorized response.

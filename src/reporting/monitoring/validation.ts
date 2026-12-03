@@ -645,6 +645,20 @@ function isSettingComparison(value: unknown): value is MonitoringReportSettingCo
   );
 }
 
+function isRuleActivity(value: unknown): value is NonNullable<MonitoringReportRule['activity']> {
+  const extra = ['newCount', 'acknowledgedCount', 'activeConditionCount', 'resolvedCount', 'knownSuppressedCount'] as const;
+  if (!hasShape(value, ['firedCount', 'openCount'], extra) || !isCount(value.firedCount) || !isCount(value.openCount)) return false;
+  if (value.openCount > value.firedCount || extra.some(key => !isOptional(value[key], isCount))) return false;
+  const { newCount, acknowledgedCount, activeConditionCount, resolvedCount, knownSuppressedCount } = value;
+  const count = (item: unknown) => (isCount(item) ? item : 0);
+  return (
+    count(newCount) + count(acknowledgedCount) <= value.openCount &&
+    count(activeConditionCount) <= value.openCount &&
+    count(activeConditionCount) + count(resolvedCount) <= value.firedCount &&
+    count(knownSuppressedCount) <= value.firedCount
+  );
+}
+
 function isRule(value: unknown): value is MonitoringReportRule {
   const required = ['id', 'name', 'family', 'state', 'detail', 'scope', 'actionGroupIds', 'matchedConditionIds', 'evidence'];
   if (
@@ -663,13 +677,7 @@ function isRule(value: unknown): value is MonitoringReportRule {
     (value.resolution !== undefined &&
       (!isOneOf(value.resolution, ['automatic', 'manual']) || !isOneOf(value.family, ['metric-rules', 'log-search-rules']))) ||
     (value.muteActionsDurationSeconds !== undefined && (value.family !== 'log-search-rules' || !isSeconds(value.muteActionsDurationSeconds))) ||
-    (value.activity !== undefined &&
-      !(
-        hasShape(value.activity, ['firedCount', 'openCount']) &&
-        isCount(value.activity.firedCount) &&
-        isCount(value.activity.openCount) &&
-        value.activity.openCount <= value.activity.firedCount
-      ))
+    !isOptional(value.activity, isRuleActivity)
   )
     return false;
   const { settingComparisons, matchedConditionIds } = value;
@@ -1317,18 +1325,73 @@ function isWorkspaceArchitecture(value: unknown): value is MonitoringReportWorks
   );
 }
 
-function isScopeData(value: unknown, window: MonitoringReportWindow, generatedAt: string): value is MonitoringReportScopeData {
+function isCoverageSummary(value: unknown): value is NonNullable<MonitoringReportScopeData['coverageSummary']> {
+  return (
+    hasShape(value, ['configuredMatches', 'verifiedGaps', 'unverified']) &&
+    isCount(value.configuredMatches) &&
+    isCount(value.verifiedGaps) &&
+    isCount(value.unverified)
+  );
+}
+
+function isPreviousScan(
+  value: unknown,
+  current: MonitoringReportEvidenceBinding['artifactGeneration'],
+  activity: MonitoringReportAlertActivity
+): boolean {
+  if (
+    !hasShape(value, ['artifactGeneration'], ['coverageSummary', 'alertActivity']) ||
+    !isGeneration(value.artifactGeneration) ||
+    value.artifactGeneration.runId === current.runId ||
+    Date.parse(value.artifactGeneration.generatedAt) >= Date.parse(current.generatedAt) ||
+    (value.coverageSummary === undefined && value.alertActivity === undefined) ||
+    !isOptional(value.coverageSummary, isCoverageSummary)
+  )
+    return false;
+  const prior = value.alertActivity;
+  return (
+    prior === undefined ||
+    (activity.state === 'complete' &&
+      hasShape(prior, ['window', 'firedCount']) &&
+      isCount(prior.firedCount) &&
+      isHistoryWindow(prior.window) &&
+      Date.parse(prior.window.throughExclusive) <= Date.parse(value.artifactGeneration.generatedAt) &&
+      Date.parse(prior.window.throughExclusive) < Date.parse(activity.observedWindow.throughExclusive) &&
+      Date.parse(prior.window.throughExclusive) - Date.parse(prior.window.fromInclusive) ===
+        Date.parse(activity.observedWindow.throughExclusive) - Date.parse(activity.observedWindow.fromInclusive))
+  );
+}
+
+function isScopeData(
+  value: unknown,
+  window: MonitoringReportWindow,
+  generation: MonitoringReportEvidenceBinding['artifactGeneration']
+): value is MonitoringReportScopeData {
+  const { generatedAt } = generation;
   if (
     !hasShape(
       value,
       ['baselineVersion', 'sources', 'ruleInventory', 'criticalConditions', 'findings', 'actions', 'activity', 'costs'],
-      ['conditions', 'rules', 'openAlerts', 'topology', 'processingRules', 'workspaceArchitecture']
+      ['conditions', 'rules', 'openAlerts', 'topology', 'processingRules', 'workspaceArchitecture', 'coverageSummary', 'previousScan']
     ) ||
     !isId(value.baselineVersion)
   )
     return false;
-  const { sources, ruleInventory, criticalConditions, findings, actions, activity, costs, conditions, rules, openAlerts, topology, processingRules, workspaceArchitecture } =
-    value;
+  const {
+    sources,
+    ruleInventory,
+    criticalConditions,
+    findings,
+    actions,
+    activity,
+    costs,
+    conditions,
+    rules,
+    openAlerts,
+    topology,
+    processingRules,
+    workspaceArchitecture,
+  } = value;
   if (
     (conditions !== undefined && (!isRows(conditions, LIMITS.conditions, isCondition) || !isUnique(conditions.rows, row => row.id))) ||
     (rules !== undefined && (!isRows(rules, LIMITS.rules, isRule) || !isUnique(rules.rows, row => row.id))) ||
@@ -1353,9 +1416,24 @@ function isScopeData(value: unknown, window: MonitoringReportWindow, generatedAt
     !isRows(findings, LIMITS.findings, isFinding) ||
     !isRows(actions, LIMITS.actions, isAction) ||
     !isRows(costs, LIMITS.costs, isCost) ||
-    !isActivity(activity, window)
+    !isActivity(activity, window) ||
+    (value.previousScan !== undefined &&
+      (!isPlainRecord(value.previousScan) ||
+        (value.previousScan.coverageSummary !== undefined && value.coverageSummary === undefined) ||
+        !isPreviousScan(value.previousScan, generation, activity)))
   )
     return false;
+  if (value.coverageSummary !== undefined) {
+    const summary = value.coverageSummary;
+    if (
+      !isCoverageSummary(summary) ||
+      summary.configuredMatches + summary.verifiedGaps + summary.unverified !== findings.totalCount ||
+      findings.rows.filter(row => row.rule.state === 'configured-match').length > summary.configuredMatches ||
+      findings.rows.filter(row => row.rule.state === 'verified-gap').length > summary.verifiedGaps ||
+      findings.rows.filter(row => row.rule.state === 'unverified').length > summary.unverified
+    )
+      return false;
+  }
   const sourceCoverage = new Map(sources.map(row => [row.source, row.coverage]));
   const knownEvidenceSources = (row: { evidence: MonitoringReportEvidenceRef[] }) =>
     row.evidence.every(ref => ref.source === 'alert-instances' || sourceCoverage.has(ref.source));
@@ -1540,12 +1618,14 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
   )
     return false;
 
-  if (!isScopeData(value.report, value.window, value.artifactGeneration.generatedAt)) return false;
+  if (!isScopeData(value.report, value.window, value.artifactGeneration)) return false;
   if (value.externalTopologyScopes === undefined) return true;
   const topology = value.report.topology;
   if (!topology) return false;
   const nodeIds = new Set(topology.nodes.rows.filter(node => node.kind !== 'resource-group').map(node => node.id));
-  const workspaceArchitectureIds = new Set(value.report.workspaceArchitecture?.workspaces.rows.flatMap(row => [row.workspace.id, ...row.applicationInsights.rows.map(app => app.id)]));
+  const workspaceArchitectureIds = new Set(
+    value.report.workspaceArchitecture?.workspaces.rows.flatMap(row => [row.workspace.id, ...row.applicationInsights.rows.map(app => app.id)])
+  );
   const reportScopeId = value.scope.providerScopeId.toLowerCase();
   return (
     isList(
@@ -1585,7 +1665,7 @@ export function isMonitoringReportResponse(value: unknown): value is MonitoringR
         result.state === 'available' &&
         isScope(result.scope) &&
         isGeneration(result.artifactGeneration) &&
-        isScopeData(result.report, window, result.artifactGeneration.generatedAt)
+        isScopeData(result.report, window, result.artifactGeneration)
       );
     }) && isUnique(value.results, result => result.scope.providerScopeId.toLowerCase())
   );

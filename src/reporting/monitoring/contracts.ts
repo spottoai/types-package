@@ -396,7 +396,16 @@ export interface MonitoringReportRule {
   matchedConditionIds: string[];
   settingComparisons?: MonitoringReportSettingComparison[];
   /** Absent when alert history is unobserved. Counts cover the report window. */
-  activity?: { firedCount: number; openCount: number };
+  /** Counts from the report's alert observation, calculated before limiting open-alert rows. */
+  activity?: {
+    firedCount: number;
+    openCount: number;
+    newCount?: number;
+    acknowledgedCount?: number;
+    activeConditionCount?: number;
+    resolvedCount?: number;
+    knownSuppressedCount?: number;
+  };
   evidence: MonitoringReportEvidenceRef[];
 }
 
@@ -773,6 +782,20 @@ export interface MonitoringReportWorkspaceArchitectureRow {
   sentinelRecommendationId?: string;
 }
 
+/** Counts every assessed finding, including findings omitted from the displayed list. */
+export interface MonitoringReportCoverageSummary {
+  configuredMatches: number;
+  verifiedGaps: number;
+  unverified: number;
+}
+
+/** Comparable evidence from a previous completed report for the same subscription. */
+export interface MonitoringReportPreviousScan {
+  artifactGeneration: ArtifactGeneration;
+  coverageSummary?: MonitoringReportCoverageSummary;
+  alertActivity?: { window: MonitoringReportWindow; firedCount: number };
+}
+
 /** Scope-level data used by both the stored evidence and the authorized response. */
 export interface MonitoringReportScopeData {
   baselineVersion: string;
@@ -783,6 +806,8 @@ export interface MonitoringReportScopeData {
   actions: ReportBoundedRows<MonitoringReportAction>;
   activity: MonitoringReportAlertActivity;
   costs: ReportBoundedRows<MonitoringReportCost>;
+  coverageSummary?: MonitoringReportCoverageSummary;
+  previousScan?: MonitoringReportPreviousScan;
   /** Optional: the baseline conditions assessed in this report. */
   conditions?: ReportBoundedRows<MonitoringReportCondition>;
   /** Optional: every collected rule. */

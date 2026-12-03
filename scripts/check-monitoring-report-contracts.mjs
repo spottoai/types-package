@@ -65,6 +65,28 @@ for (const [format, { isMonitoringReportEvidence, isMonitoringReportResponse }] 
     assert.equal(isMonitoringReportEvidence(withReport({ activity: { ...observed, activeConditionCount: null } })), false);
   });
 
+  test(`${format} validates full coverage counts and a prior completed observation`, () => {
+    const coverageSummary = { configuredMatches: 1, verifiedGaps: 0, unverified: 0 };
+    const shift = value => new Date(Date.parse(value) - 86_400_000).toISOString();
+    const previousScan = {
+      artifactGeneration: { runId: 'prior-monitoring-report', generatedAt: shift(artifactGeneration.generatedAt) },
+      coverageSummary,
+      alertActivity: {
+        window: { fromInclusive: shift(window.fromInclusive), throughExclusive: shift(window.throughExclusive) },
+        firedCount: 3,
+      },
+    };
+    const report = { coverageSummary, previousScan, activity: observed };
+    assert.equal(isMonitoringReportEvidence(withReport(report)), true);
+    assert.equal(isMonitoringReportResponse(publicProjection(withReport(report).report)), true);
+    assert.equal(
+      isMonitoringReportEvidence(withReport({ ...report, coverageSummary: { ...coverageSummary, configuredMatches: 0, unverified: 1 } })),
+      false
+    );
+    assert.equal(isMonitoringReportEvidence(withReport({ ...report, previousScan: { ...previousScan, artifactGeneration } })), false);
+    assert.equal(isMonitoringReportEvidence(withReport({ ...report, activity: { state: 'unavailable' } })), false);
+  });
+
   test(`${format} checks counts, requested dates, and evidence for tuning and change associations`, () => {
     const target = fixture.report.findings.rows[0].target;
     const association = {
@@ -529,6 +551,10 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     );
     const withRuleActivity = rows({ ...ruleOne, activity: { firedCount: 1, openCount: 1 } }, inventoryOnly);
     assert.equal(accepts({ rules: withRuleActivity }), true);
+    const activityDetail = { firedCount: 1, openCount: 1, acknowledgedCount: 1, activeConditionCount: 1, resolvedCount: 0, knownSuppressedCount: 1 };
+    assert.equal(accepts({ rules: rows({ ...ruleOne, activity: activityDetail }, inventoryOnly) }), true);
+    assert.equal(accepts({ rules: rows({ ...ruleOne, activity: { ...activityDetail, newCount: 1 } }, inventoryOnly) }), false);
+    assert.equal(accepts({ rules: rows({ ...ruleOne, activity: { ...activityDetail, resolvedCount: 1 } }, inventoryOnly) }), false);
     assert.equal(accepts({ rules: withRuleActivity, activity: { state: 'disabled' }, openAlerts: undefined }), false, 'history unobserved');
     assert.equal(accepts({ rules: rows({ ...ruleOne, activity: { firedCount: 0, openCount: 1 } }, inventoryOnly) }), false);
     assert.equal(accepts({ rules: rows({ ...ruleOne, evidence: [{ source: 'pricing', evidenceId: 'price-one' }] }, inventoryOnly) }), false);
