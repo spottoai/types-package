@@ -364,6 +364,27 @@ for (const [format, api] of Object.entries(formats)) {
       assert.equal(api.isMicrosoft365LicenseSummaryView(invalid), false, 'semantic validation remains strict');
     }
   });
+  test(`${format}: downgrade evidence gaps say why evidence is unavailable, only beside report_unavailable`, () => {
+    assert.deepEqual(api.MICROSOFT365_DOWNGRADE_EVIDENCE_GAPS, [
+      'app_usage_report_unavailable',
+      'account_inventory_incomplete',
+      'app_usage_incomplete',
+      'copilot_usage_incomplete',
+    ]);
+    const unavailable = { ...insights(), downgradeEvidence: 'report_unavailable', downgradeEvidenceGaps: ['app_usage_incomplete', 'copilot_usage_incomplete'] };
+    assert.equal(api.isMicrosoft365LicenseInsights(unavailable), true);
+    assert.equal(api.isMicrosoft365LicenseInsights({ ...insights(), downgradeEvidence: 'report_unavailable' }), true, 'Older scans carry no gaps');
+    for (const [name, patch] of [
+      ['gaps beside available evidence', { downgradeEvidenceGaps: ['app_usage_incomplete'] }],
+      ['empty gaps', { downgradeEvidence: 'report_unavailable', downgradeEvidenceGaps: [] }],
+      ['unknown gap', { downgradeEvidence: 'report_unavailable', downgradeEvidenceGaps: ['mailbox_unknown'] }],
+      ['repeated gap', { downgradeEvidence: 'report_unavailable', downgradeEvidenceGaps: ['app_usage_incomplete', 'app_usage_incomplete'] }],
+    ])
+      assert.equal(api.isMicrosoft365LicenseInsights({ ...insights(), ...patch }), false, name);
+    const summary = splitSummary();
+    summary.insights = { ...summary.insights, downgradeEvidence: 'report_unavailable', downgradeEvidenceGaps: ['account_inventory_incomplete'] };
+    assert.equal(api.isMicrosoft365LicenseSummaryView(summary), true, 'The served summary carries the gaps');
+  });
   test(`${format}: main account review reasons and returned-population counts are optional and strict`, () => {
     const summary = splitSummary();
     const counts = Object.fromEntries(api.MICROSOFT_365_ACCOUNT_REVIEW_REASONS.map(reason => [reason, reason === 'disabled' ? 1 : 0]));

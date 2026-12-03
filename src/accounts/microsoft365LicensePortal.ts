@@ -274,6 +274,7 @@ const INSIGHTS_KEYS = [
   'downgradeCandidateCount',
   'downgradeBlockedCount',
   'downgradeEvidence',
+  'downgradeEvidenceGaps',
   'patterns',
 ];
 
