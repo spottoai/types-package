@@ -422,6 +422,94 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     nodes: rows(...detailedNodes.map(node => (node.kind === kind ? { ...node, ...patch } : node))),
   });
 
+  test(`${format} checks full rule and activity counts independently from bounded detail`, () => {
+    const ruleInventory = [
+      {
+        family: 'metric-rules',
+        inventoryCount: 2035,
+        definitions: { enabled: 2026, disabled: 9, stateUnknown: 0, enabledWithoutActionGroup: 3, enabledWithUnknownActionGroups: 2 },
+      },
+    ];
+    const responseReadiness = {
+      enabledRules: { totalCount: 2026, configured: 2000, verifiedGaps: 3, suppressed: 10, unverified: 13, deliveryVerified: 1 },
+    };
+    const activity = { ...mapActivity, firedRuleCount: 1, knownSuppressedCount: 1, suppressionObservedCount: 1 };
+    const report = { ...mapReport, ruleInventory, responseReadiness, activity };
+    assert.equal(accepts(report), true);
+    assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...report })), true);
+    for (const patch of [{ firedRuleCount: 2 }, { firedRuleCount: 0 }, { suppressionObservedCount: 0 }, { suppressionObservedCount: 2 }]) {
+      assert.equal(accepts({ ...report, activity: { ...activity, ...patch } }), false);
+    }
+    for (const patch of [{ configured: 1999 }, { deliveryVerified: 2001 }, { totalCount: 300 }]) {
+      assert.equal(accepts({ ...report, responseReadiness: { enabledRules: { ...responseReadiness.enabledRules, ...patch } } }), false);
+    }
+    for (const patch of [{ enabledWithoutActionGroup: 2025 }, { enabledWithUnknownActionGroups: undefined }]) {
+      const [inventory] = ruleInventory;
+      assert.equal(accepts({ ...report, ruleInventory: [{ ...inventory, definitions: { ...inventory.definitions, ...patch } }] }), false);
+    }
+    const withheld = api.withholdMonitoringReportNodes({ ...fixture.report, ...report }, new Set(['ag-app-alerts']));
+    assert.equal(withheld.responseReadiness, undefined);
+    assert.equal(withheld.topology.nodes.rows.find(node => node.id === 'ag-app-alerts').routing.reason, 'outside-authorized-scope');
+    assert.equal(isMonitoringReportResponse(publicProjection(withheld)), true);
+  });
+
+  test(`${format} checks cap observations and links a cap increase to a priced ingestion scenario`, () => {
+    const config = {
+      ...workspaceSettings.configuration,
+      data: { ...workspaceSettings.configuration.data, quotaNextResetAtUtc: '2026-12-01T22:00:00.000Z' },
+    };
+    const capHistory = windowedDetail({ daysWithCapEvents: 30 }, window.fromInclusive);
+    const cost = { ...fixture.report.costs.rows[0], id: 'cap-cost', component: 'ingestion', assumptions: 'An additional 0.1 GB ingested each day.' };
+    const capIncrease = { proposedDailyQuotaGB: 1.1, assumedAdditionalIngestionGBPerDay: 0.1, costId: cost.id };
+    const settings = { ...workspaceSettings, configuration: config, capHistory, capIncrease };
+    const topologyWithCap = workspaceSettings => withNodes('workspace', { workspaceSettings });
+    const action = {
+      ...fixture.report.actions.rows[0],
+      target: { kind: 'resource', id: 'law-shared', label: 'law-shared' },
+      reasonCode: 'workspace-cap-reached',
+      evidence: [{ source: 'telemetry', evidenceId: 'law-shared' }],
+    };
+    const report = { ...mapReport, sources: detailSources, topology: topologyWithCap(settings), costs: rows(cost), actions: rows(action) };
+    assert.equal(accepts(report), true);
+    assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...report })), true);
+    assert.equal(accepts({ ...report, costs: rows() }), false);
+    assert.equal(accepts({ ...report, costs: rows({ ...cost, component: 'retention' }) }), false);
+    for (const patch of [
+      { capHistory: { ...capHistory, data: { daysWithCapEvents: 32 } } },
+      { capHistory: { ...capHistory, coverage: { state: 'permission-denied' } } },
+      { capHistory: windowedDetail({ daysWithCapEvents: 2 }, '2026-12-01T00:00:00.000Z') },
+      { configuration: { ...config, data: { ...config.data, quotaNextResetAtUtc: 'tomorrow' } } },
+      { capIncrease: { ...capIncrease, proposedDailyQuotaGB: 0.9 } },
+      { capIncrease: { ...capIncrease, assumedAdditionalIngestionGBPerDay: 0.2 } },
+    ]) {
+      assert.equal(accepts({ ...report, topology: topologyWithCap({ ...settings, ...patch }) }), false);
+    }
+    assert.equal(accepts({ ...report, actions: rows({ ...action, evidence: [] }) }), false);
+  });
+
+  test(`${format} qualifies unreadable action groups without exposing provider details`, () => {
+    for (const reason of ['outside-authorized-scope', 'permission-denied', 'not-found', 'unavailable', 'not-collected']) {
+      assert.equal(
+        accepts({ sources: detailSources, topology: withNodes('action-group', { routing: { state: 'referenced', reason }, receivers: undefined }) }),
+        true
+      );
+    }
+    assert.equal(
+      accepts({
+        sources: detailSources,
+        topology: withNodes('action-group', { routing: { state: 'configured', channels: ['email'], reason: 'not-found' } }),
+      }),
+      false
+    );
+    assert.equal(
+      accepts({
+        sources: detailSources,
+        topology: withNodes('action-group', { routing: { state: 'referenced', reason: 'raw provider error' }, receivers: undefined }),
+      }),
+      false
+    );
+  });
+
   test(`${format} accepts independent settings and observation blocks in stored and public reports`, () => {
     const enriched = { ...mapReport, sources: detailSources, topology: withNodes(), processingRules: detail(rows(processingRule)) };
     assert.equal(accepts(enriched), true);
