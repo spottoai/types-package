@@ -218,6 +218,23 @@ export interface Microsoft365Organization {
 export type Microsoft365LicenseInsightKind = 'overlap' | 'downgrade';
 /** available: report rows matched by exact user principal name. Otherwise downgrade counts are unknown. */
 export type Microsoft365DowngradeEvidence = 'available' | 'report_unavailable' | 'identities_concealed';
+/**
+ * Why downgrade evidence is report_unavailable; several can apply. app_usage_report_unavailable: Microsoft's Microsoft 365
+ * Apps usage report was not received. account_inventory_incomplete: the product inventory or account list was incomplete.
+ * app_usage_incomplete: the Apps report arrived but was partial or did not cover every account a rule needed.
+ * copilot_usage_incomplete: the Copilot usage report did not cover every account a Copilot rule needed.
+ */
+export type Microsoft365DowngradeEvidenceGap =
+  | 'app_usage_report_unavailable'
+  | 'account_inventory_incomplete'
+  | 'app_usage_incomplete'
+  | 'copilot_usage_incomplete';
+export const MICROSOFT365_DOWNGRADE_EVIDENCE_GAPS: readonly Microsoft365DowngradeEvidenceGap[] = [
+  'app_usage_report_unavailable',
+  'account_inventory_incomplete',
+  'app_usage_incomplete',
+  'copilot_usage_incomplete',
+];
 export interface Microsoft365LicenseInsight {
   accountId: string;
   /** The redundant (overlap) or downgradable product assignment. */
@@ -267,6 +284,8 @@ export interface Microsoft365LicenseInsights {
   /** Accounts with blocked scenarios and no eligible target; excluded from downgradeCandidateCount. */
   downgradeBlockedCount?: number | null;
   downgradeEvidence: Microsoft365DowngradeEvidence;
+  /** Why downgrade evidence is report_unavailable, each gap once; absent on older scans and whenever evidence is not report_unavailable. */
+  downgradeEvidenceGaps?: Microsoft365DowngradeEvidenceGap[];
   /** Findings for the listed account and product rows only. */
   findings: Microsoft365LicenseInsight[];
 }
@@ -632,6 +651,17 @@ export function isMicrosoft365LicenseInsight(row: unknown): row is Microsoft365L
   );
 }
 
+/** Distinct known gaps, at least one, and only beside report_unavailable evidence. */
+function isMicrosoft365DowngradeEvidenceGaps(value: unknown, evidence: unknown): boolean {
+  return (
+    evidence === 'report_unavailable' &&
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(gap => MICROSOFT365_DOWNGRADE_EVIDENCE_GAPS.includes(gap as Microsoft365DowngradeEvidenceGap)) &&
+    new Set(value).size === value.length
+  );
+}
+
 /** Validates bounded duplicate and downgrade findings. */
 export function isMicrosoft365LicenseInsights(value: unknown): value is Microsoft365LicenseInsights {
   return (
@@ -643,6 +673,7 @@ export function isMicrosoft365LicenseInsights(value: unknown): value is Microsof
     nullableCount(value.downgradeCandidateCount) &&
     optional(value.downgradeBlockedCount, nullableCount) &&
     ['available', 'report_unavailable', 'identities_concealed'].includes(String(value.downgradeEvidence)) &&
+    optional(value.downgradeEvidenceGaps, gaps => isMicrosoft365DowngradeEvidenceGaps(gaps, value.downgradeEvidence)) &&
     rows(value.findings, isMicrosoft365LicenseInsight)
   );
 }
