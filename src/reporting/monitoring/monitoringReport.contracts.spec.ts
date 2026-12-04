@@ -1,11 +1,17 @@
 import {
   isMonitoringReportEvidence,
+  isMonitoringReportDetailIndex,
+  isMonitoringReportDetailPage,
   isMonitoringReportResponse,
   isMonitoringLiveOpenAlertsResponse,
   type MonitoringLiveOpenAlertsResponse,
   type MonitoringReportActionGroupReceiver,
   type MonitoringReportDataCollectionInput,
   type MonitoringReportDetail,
+  type MonitoringReportDetailBinding,
+  type MonitoringReportDetailCaller,
+  type MonitoringReportDetailIndex,
+  type MonitoringReportDetailPage,
   type MonitoringReportObservedOpenAlerts,
   type MonitoringReportRuleSignal,
   type MonitoringReportTopologyEdge,
@@ -120,3 +126,24 @@ void phoneReceiver;
 void deniedIngestion;
 void deniedData;
 void performanceInput;
+
+declare const summaryBinding: MonitoringReportDetailBinding;
+
+if (isMonitoringReportDetailIndex(received, summaryBinding)) {
+  const index: MonitoringReportDetailIndex = received;
+  if (isMonitoringReportDetailPage(received, index)) {
+    const page: MonitoringReportDetailPage = received;
+    if (page.section === 'activity') {
+      const first: number | undefined = page.rows[0]?.knownDurationCount;
+      void first;
+    }
+  }
+}
+
+// @ts-expect-error Unattributed callers cannot carry actor identifiers.
+const unknownCaller: MonitoringReportDetailCaller = { kind: 'unknown', actorId: 'a'.repeat(64) };
+// @ts-expect-error An unobserved alert history cannot carry page counts.
+const unobservedDetail: MonitoringReportDetailIndex['activity'] = { coverage: { state: 'permission-denied' }, pages: [] };
+
+void unknownCaller;
+void unobservedDetail;

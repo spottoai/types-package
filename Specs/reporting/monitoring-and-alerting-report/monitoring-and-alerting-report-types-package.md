@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Product and Platform
-Last updated: 2026-12-04
+Last updated: 2026-12-05
 Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
 
 The package defines version-one monitoring report evidence and the matching
@@ -39,6 +39,52 @@ subscription.
   scenario estimates. Available figures carry basis, provenance, currency,
   period and minor-unit scale. Scenarios carry a range and precise meter
   rates, quantities and observation time. Unavailable amounts carry a reason.
+
+## Filterable monitoring detail
+
+The optional companion uses its own version 1 index and pages. The existing
+summary and response wire shapes also support generations without the companion.
+`MonitoringReportDetailIndex` and `MonitoringReportDetailPage` bind the company,
+subscription, immutable run and exact requested UTC window to the summary.
+The reader validates the index against the authorized summary, then validates
+each requested page against the index from the same completed run. Storage paths,
+manifest membership, access checks, bounded decoding and public API
+projection belong to the producer and readers. An index or page is limited to
+1 MiB decoded JSON. Each section can declare up to 128 pages of up to 500 rows.
+Array position in the index is the zero-based page number. Only nonempty pages
+are declared.
+
+- Findings contain one compact row per assessed condition and target with the
+  criticality, environment, rule outcome, routing state and delivery evidence
+  needed to recompute filtered coverage. The exact omitted count and the sum of
+  published page row counts reconcile to the full assessed finding count.
+  Condition and target IDs match the summary and inventory.
+- Activity pages partition the observed firings by rule, reported target,
+  affected resource when verified, UTC day, severity and caller. Each firing
+  contributes to one bucket. Environment comes from the evidenced workload in
+  that scan. Workspace classification alone leaves the firing environment unknown.
+  Each bucket records its first and last firing and the known-duration and
+  short-lived counts. The index states the duration threshold in seconds. Use
+  the known-duration count as the denominator for short-lived firings.
+- Reported targets preserve the target Azure included, such as the workspace.
+  An affected resource uses the same opaque target ID as report inventory.
+  The source evidence must substantiate this attribution. The caller field
+  distinguishes user, service principal, managed identity, unknown and not
+  applicable. Identified callers use a keyed company-scoped pseudonym.
+  Provider payloads, claims, display names and raw caller or dimension values
+  stay in protected sources. An identity kind alone provides no deployment evidence.
+- Observed activity distinguishes source coverage, firings with no resolved rule
+  or reported target, and exact firings omitted by the publication budget.
+  Declared page firing counts plus these two exclusions reconcile to the observed
+  summary total. Unobserved activity carries its state only. The producer writes
+  each bucket and finding key at most once across the section. Readers treat a
+  partially loaded section or production omissions as incomplete for filtered
+  denominators. Findings still carry unverified assessment outcomes when source
+  evidence is incomplete.
+
+The shared guards validate wire shapes, scan bindings, page receipts, count
+reconciliation and within-page uniqueness. The package exports the contracts
+and guards. Engine emission and API and Portal adoption require consumer changes.
 
 ## Conditions, map, rule inventory and open alerts
 

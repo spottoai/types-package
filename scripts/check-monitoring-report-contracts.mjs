@@ -33,6 +33,128 @@ function publicProjection(report = fixture.report) {
   return { schemaVersion: 1, companyId, window, results: [{ state: 'available', scope, artifactGeneration, report }] };
 }
 
+const detailBinding = { ...binding, window };
+const findingDetail = {
+  conditionId: 'vm-availability',
+  target: { kind: 'resource', id: 'vm-one' },
+  criticality: 'critical',
+  environment: { value: 'production', source: 'approved-tag' },
+  rule: { state: 'verified-gap', reason: 'missing-rule' },
+  routing: { state: 'missing', delivery: { state: 'unverified' } },
+};
+const firingDetail = {
+  ruleId: 'rule-one',
+  target: { kind: 'resource', id: 'workspace-one' },
+  affectedResourceId: 'vm-one',
+  environment: findingDetail.environment,
+  caller: { kind: 'user', actorId: 'a'.repeat(64) },
+  utcDate: '2026-11-01',
+  severity: 'sev4',
+  firstFiredAtUtc: '2026-11-01T12:00:01.000Z',
+  lastFiredAtUtc: '2026-11-01T12:00:02.000Z',
+  firedCount: 2,
+  knownDurationCount: 1,
+  shortLivedCount: 1,
+};
+const detailIndex = {
+  schemaVersion: 1,
+  ...detailBinding,
+  findings: { totalCount: 3, omittedCount: 1, pages: [{ rowCount: 1 }, { rowCount: 1 }] },
+  activity: {
+    coverage: { state: 'complete', observedAtUtc: window.throughExclusive, generationId: 'alert-history-one', observedWindow: window },
+    firedCount: 5,
+    ungroupedFireCount: 1,
+    omittedFireCount: 2,
+    shortLivedThresholdSeconds: 300,
+    pages: [{ rowCount: 1, firedCount: 2 }],
+  },
+};
+const detailPage = (section, pageIndex, ...items) => ({ schemaVersion: 1, ...detailBinding, section, pageIndex, rows: items });
+
+for (const [format, api] of Object.entries({ esm, cjs })) {
+  const { isMonitoringReportDetailIndex, isMonitoringReportDetailPage } = api;
+
+  test(`${format} accepts independently bounded monitoring detail pages bound to the summary scan`, () => {
+    assert.equal(isMonitoringReportDetailIndex(detailIndex, detailBinding), true);
+    assert.equal(isMonitoringReportDetailPage(detailPage('findings', 1, findingDetail), detailIndex), true);
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail), detailIndex), true);
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, { ...firingDetail, caller: { kind: 'unknown' } }), detailIndex), true);
+    const secondPage = { ...detailIndex.activity, firedCount: 7, pages: [...detailIndex.activity.pages, detailIndex.activity.pages[0]] };
+    assert.equal(isMonitoringReportDetailIndex({ ...detailIndex, activity: secondPage }, detailBinding), true);
+    const emptyActivity = { ...detailIndex.activity, firedCount: 0, ungroupedFireCount: 0, omittedFireCount: 0, pages: [] };
+    assert.equal(isMonitoringReportDetailIndex({ ...detailIndex, activity: emptyActivity }, detailBinding), true);
+    assert.equal(isMonitoringReportDetailIndex({ ...detailIndex, activity: { coverage: { state: 'permission-denied' } } }, detailBinding), true);
+    assert.equal(api.isMonitoringReportEvidence(fixture, binding), true);
+    assert.equal(api.isMonitoringReportResponse(publicProjection()), true);
+  });
+
+  test(`${format} reconciles index counts and declines foreign scan bindings`, () => {
+    const { activity, findings } = detailIndex;
+    for (const patch of [
+      { schemaVersion: 2 },
+      { companyId: 'comp-unrelated' },
+      { scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } },
+      { artifactGeneration: { ...artifactGeneration, runId: 'other-scan' } },
+      { window: { ...window, fromInclusive: '2026-11-02T12:00:00.000Z' } },
+      { findings: { ...findings, omittedCount: 2 } },
+      { findings: { totalCount: 501, omittedCount: 0, pages: [{ rowCount: 501 }] } },
+      { activity: { ...activity, omittedFireCount: 1 } },
+      { activity: { ...activity, shortLivedThresholdSeconds: 0 } },
+      { activity: { ...activity, pages: [{ rowCount: 3, firedCount: 2 }] } },
+      { activity: { coverage: { state: 'permission-denied' }, firedCount: 0 } },
+      { activity: { ...activity, coverage: { ...activity.coverage, observedWindow: { ...window, fromInclusive: '2026-11-02T12:00:00.000Z' } } } },
+    ]) {
+      assert.equal(isMonitoringReportDetailIndex({ ...detailIndex, ...patch }, detailBinding), false);
+    }
+  });
+
+  test(`${format} declines malformed, undeclared and unreconciled detail pages`, () => {
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 1, firingDetail), detailIndex), false);
+    assert.equal(isMonitoringReportDetailPage({ ...detailPage('activity', 0), rows: Array(1) }, detailIndex), false);
+    const page = detailPage('activity', 0, firingDetail);
+    assert.equal(isMonitoringReportDetailPage({ ...page, artifactGeneration: { ...artifactGeneration, runId: 'other-scan' } }, detailIndex), false);
+    assert.equal(isMonitoringReportDetailPage(detailPage('findings', 0, { ...findingDetail, query: 'raw query' }), detailIndex), false);
+    const differentObservation = {
+      ...detailIndex,
+      activity: {
+        ...detailIndex.activity,
+        coverage: {
+          ...detailIndex.activity.coverage,
+          state: 'partial',
+          reason: 'incomplete',
+          observedWindow: { ...window, fromInclusive: '2026-11-01T13:00:00.000Z' },
+        },
+      },
+    };
+    assert.equal(isMonitoringReportDetailIndex(differentObservation, detailBinding), true);
+    assert.equal(isMonitoringReportDetailPage(page, differentObservation), false);
+    for (const patch of [
+      { firedCount: 3 },
+      { knownDurationCount: 3 },
+      { shortLivedCount: 2 },
+      { firstFiredAtUtc: '2026-11-01T11:59:59.000Z' },
+      { lastFiredAtUtc: '2026-11-02T00:00:00.000Z' },
+      { utcDate: '2026-11-02' },
+      { caller: { kind: 'user', actorId: 'person@example.invalid' } },
+      { caller: { ...firingDetail.caller, displayName: 'Person' } },
+      { caller: { kind: 'unknown', actorId: firingDetail.caller.actorId } },
+      { context: { caller: 'person@example.invalid' } },
+    ]) {
+      assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, { ...firingDetail, ...patch }), detailIndex), false);
+    }
+    const duplicates = {
+      ...detailIndex,
+      activity: { ...detailIndex.activity, firedCount: 7, pages: [{ rowCount: 2, firedCount: 4 }] },
+    };
+    assert.equal(isMonitoringReportDetailIndex(duplicates, detailBinding), true);
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, firingDetail), duplicates), false);
+    assert.equal(
+      isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, { ...firingDetail, severity: 'sev3' }), duplicates),
+      true
+    );
+  });
+}
+
 for (const [format, { isMonitoringReportEvidence, isMonitoringReportResponse }] of Object.entries({ esm, cjs })) {
   test(`${format} accepts configuration evidence with historical disabled activity and a bound report response`, () => {
     const evidence = structuredClone(fixture);
