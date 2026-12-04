@@ -691,14 +691,14 @@ export interface RecommendationResource {
   relationship?: ResourceRelationship;
   associations?: RecommendationResourceAssociation[];
   /**
-   * Present when the recommendation's single-click fix cannot change this resource, for example an unattached disk
+   * Present when the recommendation's 1-Click Fix cannot change this resource, for example an unattached disk
    * already on Standard HDD for the move-to-Standard-HDD fix. The resource still shows the recommendation's manual
    * guidance; it is left out of fix targets.
    */
   fixUnavailable?: RecommendationResourceFixUnavailable;
 }
 
-/** Why a recommendation's single-click fix is not offered for one affected resource. */
+/** Why a recommendation's 1-Click Fix is not offered for one affected resource. */
 export interface RecommendationResourceFixUnavailable {
   /** `alreadyInTargetState`: the fix's own target-state rules already hold on the scanned resource. */
   reason: 'alreadyInTargetState';
@@ -1003,7 +1003,7 @@ export interface RecommendationActionAuditListResponse {
   continuation?: { cursor: string };
 }
 
-/** Result for one target of a single-click fix attempt, as recorded by the provider engine. */
+/** Result for one target of a 1-Click Fix attempt, as recorded by the provider engine. */
 export const SINGLE_CLICK_FIX_OUTCOMES = [
   'changed',
   'alreadyInTargetState',
@@ -1040,7 +1040,7 @@ export interface SingleClickFixTrackedChange {
   after?: SingleClickFixTrackedValue;
 }
 
-/** One target of one single-click fix attempt: GET /recommendations/azure/{companyId}/actions/audit. */
+/** One target of one 1-Click Fix attempt: GET /recommendations/azure/{companyId}/actions/audit. */
 export interface SingleClickFixAuditRecord {
   auditId: string;
   kind: SingleClickFixAuditKind;
