@@ -148,6 +148,7 @@ export * from './users';
 export * from './common';
 export * from './common/artifactEvidence';
 export * from './company';
+export * from './recommendation-authoring';
 export * from './recommendation-investigation';
 export * from './customProperties';
 export * from './scheduler';

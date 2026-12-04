@@ -12,6 +12,8 @@
     "src/ai/ai.contracts.spec.ts",
     "src/ai/conversationHistory.contracts.spec.ts",
     "src/company/companyContext.contracts.spec.ts",
+    "src/recommendation-authoring/recommendationAuthoring.contracts.spec.ts",
+    "src/recommendation-authoring/authoredRecommendationActions.contracts.spec.ts",
     "src/recommendation-investigation/recommendationInvestigation.contracts.spec.ts",
     "src/company/companyNotes.contracts.spec.ts",
     "src/company/estateOntology.contracts.spec.ts",

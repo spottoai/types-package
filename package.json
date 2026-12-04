@@ -50,6 +50,9 @@
       "reporting-jobs": [
         "dist/reporting/jobs/index.d.ts"
       ],
+      "recommendation-authoring": [
+        "dist/recommendation-authoring/index.d.ts"
+      ],
       "recommendation-investigation": [
         "dist/recommendation-investigation/index.d.ts"
       ],
@@ -123,6 +126,11 @@
       "types": "./dist/reporting/jobs/index.d.ts",
       "import": "./dist/esm/reporting/jobs/index.js",
       "require": "./dist/reporting/jobs/index.js"
+    },
+    "./recommendation-authoring": {
+      "types": "./dist/recommendation-authoring/index.d.ts",
+      "import": "./dist/esm/recommendation-authoring/index.js",
+      "require": "./dist/recommendation-authoring/index.js"
     },
     "./recommendation-investigation": {
       "types": "./dist/recommendation-investigation/index.d.ts",
