@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Product and Platform
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
 
 The package defines version-one monitoring report evidence and the matching
@@ -122,6 +122,35 @@ rule nodes and joined alert instances resolve to rule rows.
 Roll out reader-first because version one rejects unknown keys: publish
 validators that accept the optional sections, adopt them in the API and
 Portal, then let the engine write them.
+
+## Response readiness and workspace cap evidence
+
+- Rule inventory counts enabled definitions with an explicit empty direct
+  action-group list separately from definitions whose direct references could
+  not be read. These are counts before the display limit. Effective routing
+  also considers applicable alert processing rules.
+- Alert activity counts distinct rules joined to the observed fires before
+  display limits. Unmatched fires remain separate. `suppressionObservedCount`
+  counts fires with an explicit suppression outcome. `knownSuppressedCount`
+  is the subset Azure marked suppressed. Unobserved fires have no outcome.
+- `responseReadiness` partitions the enabled definitions observed in the
+  rule inventory into configured routes, verified gaps, applicable suppression
+  and unverified routes. Verified delivery is an optional subset of configured
+  routes and requires receipt or test evidence. Use rule source coverage to
+  qualify the denominator. When redacting an external node, withhold the
+  aggregate until all contributing destination evidence can be authorized.
+- An unread action group can carry an enumerated reason. `not-found` means
+  an authorized read found no resource. No provider error text is exposed.
+- Workspace `capHistory` counts distinct UTC dates with cap events within its
+  observed window. A rolling 30-day window may span 31 UTC dates. The reset
+  timestamp is a separate workspace configuration observation. An optional
+  `capIncrease` links the proposed quota and modeled additional billable
+  ingestion per day to an available ingestion scenario in `costs`. The cost
+  row supplies the period, currency, rates and assumptions.
+- Cap and routing action rows can include a stable `reasonCode` alongside
+  their evidence references and fallback text. Formatted wording stays a
+  consumer concern. Activity Log instance severity and processing rule
+  recurrences use the existing fields.
 
 ## Coverage and alert activity comparison
 

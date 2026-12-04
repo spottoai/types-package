@@ -114,7 +114,28 @@ export interface MonitoringReportRuleInventory {
   /** Count within the available inventory, even when the definitions are unavailable. */
   inventoryCount?: number;
   /** Absent when definition detail is unobserved, rather than a zero count. */
-  definitions?: { enabled: number; disabled: number; stateUnknown: number };
+  definitions?: { enabled: number; disabled: number; stateUnknown: number } & (
+    | {
+        /** Enabled definitions with a verified empty direct action group list, before display limits. */
+        enabledWithoutActionGroup: number;
+        /** Enabled definitions whose direct action group references could not be determined. */
+        enabledWithUnknownActionGroups: number;
+      }
+    | { enabledWithoutActionGroup?: never; enabledWithUnknownActionGroups?: never }
+  );
+}
+
+export interface MonitoringReportResponseReadiness {
+  /** Mutually exclusive effective routing outcomes for all observed enabled definitions. Use rule source coverage to qualify the total. */
+  enabledRules: {
+    totalCount: number;
+    configured: number;
+    verifiedGaps: number;
+    suppressed: number;
+    unverified: number;
+    /** Subset of configured routes supported by a delivery test or receipt. */
+    deliveryVerified?: number;
+  };
 }
 
 /** Opaque and scoped to the report. The serving application authorizes each evidence lookup. */
@@ -190,6 +211,15 @@ export interface MonitoringReportConditionCounts {
   unknownCriticality: number;
 }
 
+export const MONITORING_REPORT_ACTION_REASON_CODES = [
+  'workspace-cap-reached',
+  'workspace-cap-recurrence',
+  'notification-suppressed',
+  'no-action-group',
+  'action-group-unreadable',
+] as const;
+export type MonitoringReportActionReasonCode = (typeof MONITORING_REPORT_ACTION_REASON_CODES)[number];
+
 export interface MonitoringReportAction {
   id: string;
   target: MonitoringReportTarget;
@@ -198,6 +228,8 @@ export interface MonitoringReportAction {
   priority: 1 | 2 | 3 | 4 | 5;
   title: string;
   reason: string;
+  /** Structured reason linked to the action's evidence. The text remains available for legacy consumers. */
+  reasonCode?: MonitoringReportActionReasonCode;
   suggestedOwner?: string;
   verification: string;
   findingId?: string;
@@ -226,6 +258,8 @@ export type MonitoringReportAlertActivity =
       observedWindow: MonitoringReportWindow;
       /** Unique firings visible in the requested window. Partial or stale counts describe the available evidence. */
       firedCount: number;
+      /** Distinct matched rule identities across all observed firings, before display limits. */
+      firedRuleCount?: number;
       unmatchedRuleCount: number;
       /** Fires without a resolved rule or target. These cannot establish a quiet rule-and-target population. */
       ungroupedFireCount: number;
@@ -233,6 +267,8 @@ export type MonitoringReportAlertActivity =
       activeConditionCount?: number;
       openResponseCount?: number;
       knownSuppressedCount?: number;
+      /** Fires whose suppression status was observed, including fires explicitly marked unsuppressed. */
+      suppressionObservedCount?: number;
       resolution?: { knownDurationCount: number; shortLivedCount: number; shortLivedThresholdSeconds: number };
       byDay: { utcDate: string; firedCount: number }[];
       bySeverity: { severity: MonitoringReportSeverity; firedCount: number }[];
@@ -495,10 +531,19 @@ export type MonitoringReportMachineAgent = (typeof MONITORING_REPORT_MACHINE_AGE
 export type MonitoringReportTopologyNodeKind = (typeof MONITORING_REPORT_TOPOLOGY_NODE_KINDS)[number];
 export type MonitoringReportTopologyEdgeKind = (typeof MONITORING_REPORT_TOPOLOGY_EDGE_KINDS)[number];
 
+export const MONITORING_REPORT_ACTION_GROUP_UNREAD_REASONS = [
+  'outside-authorized-scope',
+  'permission-denied',
+  'not-found',
+  'unavailable',
+  'not-collected',
+] as const;
+export type MonitoringReportActionGroupUnreadReason = (typeof MONITORING_REPORT_ACTION_GROUP_UNREAD_REASONS)[number];
+
 export type MonitoringReportTopologyRouting =
-  | { state: 'configured'; channels: [MonitoringReportChannel, ...MonitoringReportChannel[]] }
-  | { state: 'disabled'; channels?: MonitoringReportChannel[] }
-  | { state: 'referenced' | 'unverified'; channels?: never };
+  | { state: 'configured'; channels: [MonitoringReportChannel, ...MonitoringReportChannel[]]; reason?: never }
+  | { state: 'disabled'; channels?: MonitoringReportChannel[]; reason?: never }
+  | { state: 'referenced' | 'unverified'; channels?: never; reason?: MonitoringReportActionGroupUnreadReason };
 
 /** The exact evidence and freshness of one independently collected detail. */
 export type MonitoringReportDetail<T, Observation extends MonitoringReportObservedCoverage = MonitoringReportObservedCoverage> =
@@ -570,6 +615,8 @@ export interface MonitoringReportWorkspaceConfiguration {
   pricingTier?: string;
   defaultRetentionDays?: number;
   dailyCap?: MonitoringReportDailyCap;
+  /** The next reset as reported by Azure for a configured workspace cap. */
+  quotaNextResetAtUtc?: string;
   /** Status at the observation timestamp. It does not measure a frequency or duration. */
   ingestionStatus?: (typeof MONITORING_REPORT_WORKSPACE_INGESTION_STATUSES)[number];
 }
@@ -595,6 +642,15 @@ export interface MonitoringReportWorkspaceSettings {
   tables?: MonitoringReportDetail<ReportBoundedRows<MonitoringReportWorkspaceTable>>;
   /** Workspace Usage rows are independent of the current table definitions. Join by table name. */
   billableIngestion?: MonitoringReportWindowedDetail<ReportBoundedRows<MonitoringReportWorkspaceTableIngestion>>;
+  /** Distinct UTC dates with at least one cap event inside the observed window. */
+  capHistory?: MonitoringReportWindowedDetail<{ daysWithCapEvents: number }>;
+  /** Optional priced scenario for the extra billable ingestion a higher cap could allow. */
+  capIncrease?: {
+    proposedDailyQuotaGB: number;
+    assumedAdditionalIngestionGBPerDay: number;
+    /** An available ingestion scenario cost in this report's costs. */
+    costId: string;
+  };
 }
 
 export const MONITORING_REPORT_TRACE_SEVERITIES = ['verbose', 'information', 'warning', 'error', 'critical', 'unknown'] as const;
@@ -807,6 +863,7 @@ export interface MonitoringReportScopeData {
   activity: MonitoringReportAlertActivity;
   costs: ReportBoundedRows<MonitoringReportCost>;
   coverageSummary?: MonitoringReportCoverageSummary;
+  responseReadiness?: MonitoringReportResponseReadiness;
   previousScan?: MonitoringReportPreviousScan;
   /** Optional: the baseline conditions assessed in this report. */
   conditions?: ReportBoundedRows<MonitoringReportCondition>;
