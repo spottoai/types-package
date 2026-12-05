@@ -1845,11 +1845,10 @@ function isDetailFindingRow(value: unknown): value is MonitoringReportDetailFind
 
 function isDetailCaller(value: unknown): value is MonitoringReportDetailCaller {
   return (
-    (hasShape(value, ['kind']) && isOneOf(value.kind, ['unknown', 'not-applicable'])) ||
-    (hasShape(value, ['kind', 'actorId']) &&
+    (hasShape(value, ['kind']) && isOneOf(value.kind, ['unknown', 'unclassified', 'not-applicable'])) ||
+    (hasShape(value, ['kind'], ['actorId']) &&
       isOneOf(value.kind, ['user', 'service-principal', 'managed-identity']) &&
-      typeof value.actorId === 'string' &&
-      /^[a-f0-9]{64}$/.test(value.actorId))
+      (value.actorId === undefined || (typeof value.actorId === 'string' && /^[a-f0-9]{64}$/.test(value.actorId))))
   );
 }
 

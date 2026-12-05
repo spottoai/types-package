@@ -75,10 +75,12 @@ are declared.
   labels. Adopt the updated API and Portal validators before emitting labels.
   An affected resource uses the same opaque target ID as report inventory.
   The source evidence must substantiate this attribution. The caller field
-  distinguishes user, service principal, managed identity, unknown and not
-  applicable. Identified callers use a keyed company-scoped pseudonym.
-  Provider payloads, claims, caller display names and raw caller or dimension values
-  stay in protected sources. An identity kind alone provides no deployment evidence.
+  distinguishes user, service principal, managed identity, unclassified when the
+  event is available but its identity type cannot be established, unknown when
+  the caller evidence is unavailable and not applicable for other signals.
+  Callers can carry a kind alone. Readers also accept legacy keyed pseudonyms.
+  Original events and caller details stay in protected activity sources. An
+  identity kind alone provides no deployment evidence.
 - Observed activity distinguishes source coverage, firings with no resolved rule
   or reported target, and exact firings omitted by the publication budget.
   Declared page firing counts plus these two exclusions reconcile to the observed

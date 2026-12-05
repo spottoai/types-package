@@ -152,6 +152,7 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
       { caller: { kind: 'user', actorId: 'person@example.invalid' } },
       { caller: { ...firingDetail.caller, displayName: 'Person' } },
       { caller: { kind: 'unknown', actorId: firingDetail.caller.actorId } },
+      { caller: { kind: 'unclassified', actorId: firingDetail.caller.actorId } },
       { context: { caller: 'person@example.invalid' } },
     ]) {
       assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, { ...firingDetail, ...patch }), detailIndex), false);
@@ -168,6 +169,12 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
       isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, { ...firingDetail, severity: 'sev3' }), duplicates),
       true
     );
+  });
+
+  test(`${format} accepts caller kind without a pseudonym and an unclassified observed caller`, () => {
+    for (const kind of ['user', 'service-principal', 'managed-identity', 'unclassified', 'unknown', 'not-applicable']) {
+      assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, { ...firingDetail, caller: { kind } }), detailIndex), true);
+    }
   });
 }
 

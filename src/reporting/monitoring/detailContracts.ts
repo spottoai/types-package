@@ -78,10 +78,10 @@ export interface MonitoringReportDetailFindingRow extends Pick<MonitoringReportF
 export type MonitoringReportDetailCaller =
   | {
       kind: 'user' | 'service-principal' | 'managed-identity';
-      /** Company-scoped keyed pseudonym encoded as 64 lowercase hex characters. */
-      actorId: string;
+      /** Legacy keyed pseudonym. Caller kind is independently publishable. */
+      actorId?: string;
     }
-  | { kind: 'unknown' | 'not-applicable'; actorId?: never };
+  | { kind: 'unknown' | 'unclassified' | 'not-applicable'; actorId?: never };
 
 /** One mutually exclusive count bucket across the supported firing filters. */
 export interface MonitoringReportDetailFiringRow {
