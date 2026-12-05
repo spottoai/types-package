@@ -210,9 +210,19 @@ export interface RecommendationInvestigationSetAsideGroupV1 {
   category: RecommendationInvestigationCategory;
   reason: RecommendationInvestigationSetAsideReason;
   occurrenceCount: number;
-  /** API-issued reference to the matching Recommendations view. */
+  /** API-issued link to the Recommendations view filtered to this group in the exact result revision. */
   recommendationsLink?: string;
   representedByCaseId?: string;
+}
+
+/** One page of set-aside group members visible under the reader's current Recommendations access. */
+export interface RecommendationInvestigationSetAsideGroupMembersPage extends RecommendationInvestigationResultRefV1 {
+  schemaVersion: 1;
+  /** Opaque API-issued identity of the group within this result revision. */
+  groupId: string;
+  occurrences: RecommendationInvestigationOccurrenceV1[];
+  /** Opaque cursor for the next page of this exact group. Omitted on the last page. */
+  nextCursor?: string;
 }
 
 export interface RecommendationInvestigationCoverageV1 {

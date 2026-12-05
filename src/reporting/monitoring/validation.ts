@@ -1823,8 +1823,11 @@ export function isMonitoringReportDetailIndex(value: unknown, expected: Monitori
   );
 }
 
-const isDetailTarget = (value: unknown): value is MonitoringReportDetailTarget =>
-  hasShape(value, ['kind', 'id']) && isOneOf(value.kind, TARGET_KINDS) && isId(value.id);
+const isDetailTarget = (value: unknown, allowLabel = false): value is MonitoringReportDetailTarget =>
+  hasShape(value, ['kind', 'id'], allowLabel ? ['label'] : []) &&
+  isOneOf(value.kind, TARGET_KINDS) &&
+  isId(value.id) &&
+  isOptional(value.label, isLabel);
 
 function isDetailFindingRow(value: unknown): value is MonitoringReportDetailFindingRow {
   return (
@@ -1872,7 +1875,7 @@ function isDetailFiringRow(
   const { utcDate, firstFiredAtUtc, lastFiredAtUtc, firedCount, knownDurationCount, shortLivedCount } = value;
   return (
     isId(value.ruleId) &&
-    isDetailTarget(value.target) &&
+    isDetailTarget(value.target, true) &&
     isOptional(value.affectedResourceId, isId) &&
     isFindingEnvironment(value.environment) &&
     isDetailCaller(value.caller) &&

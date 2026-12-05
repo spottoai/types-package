@@ -67,11 +67,17 @@ are declared.
   short-lived counts. The index states the duration threshold in seconds. Use
   the known-duration count as the denominator for short-lived firings.
 - Reported targets preserve the target Azure included, such as the workspace.
+  A firing target may carry a display-safe `target.label` of up to 200 characters,
+  using the same plain-text rules as summary labels. The publisher may derive a
+  role assignment label from its authorized parent scope when the alert supplies
+  that scope. Keep raw provider paths and caller identities out of labels.
+  Grouping and filters use the target kind and opaque ID. Older pages may omit
+  labels. Adopt the updated API and Portal validators before emitting labels.
   An affected resource uses the same opaque target ID as report inventory.
   The source evidence must substantiate this attribution. The caller field
   distinguishes user, service principal, managed identity, unknown and not
   applicable. Identified callers use a keyed company-scoped pseudonym.
-  Provider payloads, claims, display names and raw caller or dimension values
+  Provider payloads, claims, caller display names and raw caller or dimension values
   stay in protected sources. An identity kind alone provides no deployment evidence.
 - Observed activity distinguishes source coverage, firings with no resolved rule
   or reported target, and exact firings omitted by the publication budget.

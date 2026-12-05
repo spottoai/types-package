@@ -74,6 +74,20 @@ const detailPage = (section, pageIndex, ...items) => ({ schemaVersion: 1, ...det
 for (const [format, api] of Object.entries({ esm, cjs })) {
   const { isMonitoringReportDetailIndex, isMonitoringReportDetailPage } = api;
 
+  test(`${format} accepts optional firing target labels as display text`, () => {
+    const target = { ...firingDetail.target, label: 'Role assignment on example-app' };
+    const page = detailPage('activity', 0, { ...firingDetail, target });
+    assert.equal(isMonitoringReportDetailPage(page, detailIndex), true);
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail), detailIndex), true);
+
+    for (const label of [null, 42, '', ' padded ', 'x'.repeat(201), 'line\nbreak']) {
+      const invalid = { ...firingDetail, target: { ...target, label } };
+      assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, invalid), detailIndex), false);
+    }
+    const expandedFinding = { ...findingDetail, target: { ...findingDetail.target, label: 'Example finding' } };
+    assert.equal(isMonitoringReportDetailPage(detailPage('findings', 0, expandedFinding), detailIndex), false);
+  });
+
   test(`${format} accepts independently bounded monitoring detail pages bound to the summary scan`, () => {
     assert.equal(isMonitoringReportDetailIndex(detailIndex, detailBinding), true);
     assert.equal(isMonitoringReportDetailPage(detailPage('findings', 1, findingDetail), detailIndex), true);
@@ -148,6 +162,8 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     };
     assert.equal(isMonitoringReportDetailIndex(duplicates, detailBinding), true);
     assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, firingDetail), duplicates), false);
+    const relabeled = { ...firingDetail, target: { ...firingDetail.target, label: 'Example workspace' } };
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, relabeled), duplicates), false);
     assert.equal(
       isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, { ...firingDetail, severity: 'sev3' }), duplicates),
       true

@@ -87,7 +87,10 @@ export type MonitoringReportDetailCaller =
 export interface MonitoringReportDetailFiringRow {
   ruleId: string;
   /** Target reported by the alert instance. For workspace log alerts this can be the workspace. */
-  target: MonitoringReportDetailTarget;
+  target: MonitoringReportDetailTarget & {
+    /** Display-safe target label. The target ID remains the filter and grouping key. */
+    label?: string;
+  };
   /** Report target ID for the affected resource when independently established from alert context. */
   affectedResourceId?: string;
   /** Environment of the evidenced workload. A workspace environment alone cannot classify a firing. */
