@@ -7,6 +7,14 @@ import * as esm from '@spottoai/types-package';
 
 const require = createRequire(import.meta.url);
 const cjs = require('@spottoai/types-package');
+test('caller lookups reconcile their fire counts and distinct identities', () => {
+  const caller = { caller: 'pat@example.com', label: 'Pat Example', kind: 'user', firedCount: 44 };
+  const response = { firedCount: 44, unresolvedFireCount: 0, omittedCallerCount: 0, callers: [caller] };
+  assert.equal(esm.isMonitoringReportCallersResponse(response), true);
+  assert.equal(cjs.isMonitoringReportCallersResponse({ ...response, unresolvedFireCount: 1 }), false);
+  assert.equal(cjs.isMonitoringReportCallersResponse({ ...response, firedCount: 88, callers: [caller, caller] }), false);
+  assert.equal(cjs.isMonitoringReportCallersResponse({ ...response, firedCount: 45, omittedCallerCount: 1 }), false);
+});
 const fixture = JSON.parse(readFileSync(new URL('../examples/monitoring-report-evidence.json', import.meta.url), 'utf8'));
 const { companyId, scope, artifactGeneration, window } = fixture;
 const binding = { companyId, scope, artifactGeneration };

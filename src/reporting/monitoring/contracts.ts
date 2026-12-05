@@ -107,7 +107,19 @@ export interface MonitoringReportSourceCoverage {
   source: MonitoringReportConfigurationSource;
   requestedWindow?: MonitoringReportWindow;
   coverage: MonitoringReportObservedCoverage | MonitoringReportUnobservedCoverage;
+  collection?: MonitoringReportSourceCollection;
 }
+
+export type MonitoringReportSourceCollection =
+  | {
+      kind: 'diagnostic-settings';
+      inventoryResourceCount: number;
+      eligibleResourceCount: number;
+      skippedAtCap: number;
+      skippedAtDeadline: number;
+      timedOut: number;
+    }
+  | { kind: 'heartbeat-workspaces'; skippedAtCap: number; skippedAtDeadline: number; timedOut: number };
 
 export const MONITORING_REPORT_RULE_FAMILIES = ['metric-rules', 'log-search-rules', 'activity-log-rules', 'smart-detectors'] as const;
 
@@ -155,7 +167,24 @@ export interface MonitoringReportTarget {
 export type MonitoringReportRuleMatch =
   | { state: 'configured-match'; ruleId: string }
   | { state: 'verified-gap'; reason: 'missing-rule' | 'disabled-only' }
-  | { state: 'unverified'; reason: 'incomplete-configuration' | 'scope-unresolved' | 'eligibility-unresolved' | 'access-unavailable' };
+  | {
+      state: 'unverified';
+      reason: 'incomplete-configuration' | 'scope-unresolved' | 'eligibility-unresolved' | 'access-unavailable';
+      blockers?: MonitoringReportVerificationBlocker[];
+    };
+
+export const MONITORING_REPORT_VERIFICATION_BLOCKERS = [
+  'rule-definitions-incomplete',
+  'metric-criteria-or-scope-unproven',
+  'resource-health-criteria-or-scope-unproven',
+  'log-query-unavailable',
+  'log-target-types-unproven',
+  'log-resource-identity-unproven',
+  'log-cross-resource-query',
+  'log-query-unsupported',
+  'log-signal-or-telemetry-unproven',
+] as const;
+export type MonitoringReportVerificationBlocker = (typeof MONITORING_REPORT_VERIFICATION_BLOCKERS)[number];
 
 export interface MonitoringReportTelemetry {
   path: 'configured' | 'missing' | 'unverified' | 'not-required';
@@ -191,7 +220,10 @@ export interface MonitoringReportFinding {
   target: MonitoringReportTarget;
   criticality: 'critical' | 'non-critical' | 'unknown';
   environment:
-    | { value: 'production' | 'non-production' | 'mixed'; source: 'approved-tag' | 'estate-ontology' }
+    | {
+        value: 'production' | 'non-production' | 'mixed';
+        source: 'approved-tag' | 'estate-ontology' | 'inherited-resource' | 'inherited-resource-group' | 'subscription' | 'spotto-tag-rule';
+      }
     | { value: 'unknown'; source?: never };
   rule: MonitoringReportRuleMatch;
   telemetry: MonitoringReportTelemetry;
@@ -211,6 +243,39 @@ export interface MonitoringReportConditionCounts {
   /** Route or condition-to-response tests. Excludes observed receipts. */
   deliveryTested: number;
   unknownCriticality: number;
+}
+
+export const MONITORING_REPORT_POSTURE_POLICY = {
+  version: 'azure-monitoring-posture-v1',
+  windowDays: 30,
+  reviewFireCount: 10,
+} as const;
+
+export interface MonitoringReportPostureInputs {
+  coverage: {
+    assessedCritical: number;
+    covered: number;
+    gaps: number;
+    unverified: number;
+    unknownCriticality: number;
+    deliveryTested: number;
+  };
+  burden: {
+    scopeCount: number;
+    observedScopeCount: number;
+    completeWindowScopeCount: number;
+    groupableWindowScopeCount: number;
+    observedFireCount: number;
+    busiestCompleteWindowGroupFireCount: number;
+    ungroupedFireCount: number;
+  };
+}
+
+export interface MonitoringReportPosture extends MonitoringReportPostureInputs {
+  policy: typeof MONITORING_REPORT_POSTURE_POLICY;
+  coverageAxis: 'limited' | 'adequate' | 'unplaced';
+  burdenAxis: 'high' | 'below-review-threshold' | 'unplaced';
+  position: 'firefighting' | 'noisy' | 'dark' | 'healthy' | 'unplaced';
 }
 
 export const MONITORING_REPORT_ACTION_REASON_CODES = [
@@ -429,6 +494,7 @@ export type MonitoringReportRuleQualityFinding = { reason: string } & (
   | { kind: 'duplicate-detection'; relatedRuleIds: ReportBoundedRows<string> }
   | { kind: 'low-severity-interruptive-route'; severity: 'sev3' | 'sev4'; channels: ('sms' | 'voice')[] }
   | { kind: 'mostly-short-lived'; firedCount: number; knownDurationCount: number; shortLivedCount: number; thresholdSeconds: number }
+  | { kind: 'administrative-alert-recurrence'; targetId: string; firedCount: number; windowDays: number }
 );
 
 /** One collected rule, including disabled and inventory-only records and rules that match no condition. */
@@ -887,6 +953,7 @@ export interface MonitoringReportScopeData {
   costs: ReportBoundedRows<MonitoringReportCost>;
   coverageSummary?: MonitoringReportCoverageSummary;
   responseReadiness?: MonitoringReportResponseReadiness;
+  posture?: MonitoringReportPosture;
   previousScan?: MonitoringReportPreviousScan;
   /** Optional: the baseline conditions assessed in this report. */
   conditions?: ReportBoundedRows<MonitoringReportCondition>;

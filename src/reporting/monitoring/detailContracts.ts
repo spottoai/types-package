@@ -83,6 +83,21 @@ export type MonitoringReportDetailCaller =
     }
   | { kind: 'unknown' | 'unclassified' | 'not-applicable'; actorId?: never };
 
+export const MONITORING_REPORT_MAX_CALLERS = 100;
+
+/** Authorized caller lookup for one Administrative rule and target in a report run. */
+export interface MonitoringReportCallersResponse {
+  firedCount: number;
+  unresolvedFireCount: number;
+  omittedCallerCount: number;
+  callers: {
+    caller: string;
+    label: string;
+    kind: Exclude<MonitoringReportDetailCaller['kind'], 'unknown' | 'not-applicable'>;
+    firedCount: number;
+  }[];
+}
+
 /** One mutually exclusive count bucket across the supported firing filters. */
 export interface MonitoringReportDetailFiringRow {
   ruleId: string;

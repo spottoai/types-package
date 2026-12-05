@@ -12,6 +12,7 @@ import {
   isReportGuid,
 } from '../shared/reportingIds';
 import {
+  MONITORING_REPORT_MAX_CALLERS,
   MONITORING_REPORT_DETAIL_LIMITS as DETAIL_LIMITS,
   MONITORING_REPORT_DETAIL_SCHEMA_VERSION,
   type MonitoringReportDetailActivityIndex,
@@ -22,8 +23,12 @@ import {
   type MonitoringReportDetailIndex,
   type MonitoringReportDetailPage,
   type MonitoringReportDetailTarget,
+  type MonitoringReportCallersResponse,
 } from './detailContracts';
+import { deriveMonitoringReportPosture, monitoringReportPostureBurden } from './posture';
 import {
+  MONITORING_REPORT_POSTURE_POLICY,
+  MONITORING_REPORT_VERIFICATION_BLOCKERS,
   MONITORING_REPORT_ACTION_GROUP_UNREAD_REASONS,
   MONITORING_REPORT_ACTION_REASON_CODES,
   MONITORING_REPORT_CHANNELS,
@@ -91,6 +96,7 @@ import {
   type MonitoringReportRuleInventory,
   type MonitoringReportRouting,
   type MonitoringReportScopeData,
+  type MonitoringReportConditionCounts,
   type MonitoringReportScope,
   type MonitoringReportSourceCoverage,
   type MonitoringReportTarget,
@@ -145,13 +151,29 @@ function isObservedCoverage(value: JsonRecord): value is JsonRecord & Monitoring
 
 function isSourceCoverage(value: unknown): value is MonitoringReportSourceCoverage {
   if (
-    !hasShape(value, ['source', 'coverage'], ['requestedWindow']) ||
+    !hasShape(value, ['source', 'coverage'], ['requestedWindow', 'collection']) ||
     !isOneOf(value.source, MONITORING_REPORT_CONFIGURATION_SOURCES) ||
     !isOptional(value.requestedWindow, isWindow)
   )
     return false;
 
-  const { coverage, requestedWindow } = value;
+  const { coverage, requestedWindow, collection } = value;
+  if (collection !== undefined) {
+    const readCounts = ['kind', 'skippedAtCap', 'skippedAtDeadline', 'timedOut'];
+    if (value.source === 'diagnostic-settings') {
+      if (
+        !hasShape(collection, [...readCounts, 'inventoryResourceCount', 'eligibleResourceCount']) ||
+        collection.kind !== 'diagnostic-settings' ||
+        !isCount(collection.inventoryResourceCount) ||
+        !isCount(collection.eligibleResourceCount) ||
+        collection.eligibleResourceCount > collection.inventoryResourceCount
+      )
+        return false;
+    } else if (value.source !== 'telemetry' || !hasShape(collection, readCounts) || collection.kind !== 'heartbeat-workspaces') {
+      return false;
+    }
+    if (!isCount(collection.skippedAtCap) || !isCount(collection.skippedAtDeadline) || !isCount(collection.timedOut)) return false;
+  }
   return (
     (hasShape(coverage, ['state']) && isOneOf(coverage.state, MONITORING_REPORT_UNOBSERVED_STATES)) ||
     (hasShape(coverage, ['state', 'observedAtUtc', 'generationId'], ['observedWindow', 'reason']) &&
@@ -237,7 +259,14 @@ function isFindingEnvironment(value: unknown): value is MonitoringReportFinding[
   return (
     (hasShape(value, ['value', 'source']) &&
       isOneOf(value.value, ['production', 'non-production', 'mixed']) &&
-      isOneOf(value.source, ['approved-tag', 'estate-ontology'])) ||
+      isOneOf(value.source, [
+        'approved-tag',
+        'estate-ontology',
+        'inherited-resource',
+        'inherited-resource-group',
+        'subscription',
+        'spotto-tag-rule',
+      ])) ||
     (hasShape(value, ['value']) && value.value === 'unknown')
   );
 }
@@ -246,9 +275,17 @@ function isFindingRule(value: unknown): value is MonitoringReportFinding['rule']
   return (
     (hasShape(value, ['state', 'ruleId']) && value.state === 'configured-match' && isId(value.ruleId)) ||
     (hasShape(value, ['state', 'reason']) && value.state === 'verified-gap' && isOneOf(value.reason, ['missing-rule', 'disabled-only'])) ||
-    (hasShape(value, ['state', 'reason']) &&
+    (hasShape(value, ['state', 'reason'], ['blockers']) &&
       value.state === 'unverified' &&
-      isOneOf(value.reason, ['incomplete-configuration', 'scope-unresolved', 'eligibility-unresolved', 'access-unavailable']))
+      isOneOf(value.reason, ['incomplete-configuration', 'scope-unresolved', 'eligibility-unresolved', 'access-unavailable']) &&
+      (value.blockers === undefined ||
+        (isList(
+          value.blockers,
+          MONITORING_REPORT_VERIFICATION_BLOCKERS.length,
+          (item): item is string => isOneOf(item, MONITORING_REPORT_VERIFICATION_BLOCKERS),
+          1
+        ) &&
+          isUnique(value.blockers, item => item))))
   );
 }
 
@@ -347,7 +384,7 @@ function isAction(value: unknown): value is MonitoringReportAction {
   );
 }
 
-function isConditionCounts(value: unknown): boolean {
+function isConditionCounts(value: unknown): value is MonitoringReportConditionCounts {
   const keys = [
     'assessedCritical',
     'configuredMatches',
@@ -811,6 +848,14 @@ function isRuleQualityFinding(value: unknown): value is MonitoringReportRuleQual
         value.shortLivedCount <= value.knownDurationCount &&
         value.knownDurationCount <= value.firedCount
       );
+    case 'administrative-alert-recurrence':
+      return (
+        hasShape(value, [...keys, 'targetId', 'firedCount', 'windowDays']) &&
+        isId(value.targetId) &&
+        isCount(value.firedCount) &&
+        value.firedCount >= MONITORING_REPORT_POSTURE_POLICY.reviewFireCount &&
+        value.windowDays === MONITORING_REPORT_POSTURE_POLICY.windowDays
+      );
     default:
       return false;
   }
@@ -866,6 +911,8 @@ function isRule(value: unknown): value is MonitoringReportRule {
         if (finding.kind === 'low-severity-interruptive-route') return value.severity === finding.severity;
         if (finding.kind === 'automatic-resolution-disabled') return value.resolution === 'manual';
         if (finding.kind === 'mostly-short-lived') return isRuleActivity(value.activity) && value.activity.firedCount === finding.firedCount;
+        if (finding.kind === 'administrative-alert-recurrence')
+          return value.family === 'activity-log-rules' && isRuleActivity(value.activity) && value.activity.firedCount >= finding.firedCount;
         return !('affectedCriteriaCount' in finding) || value.family === 'log-search-rules';
       }))
   )
@@ -1595,6 +1642,49 @@ function isPreviousScan(
   );
 }
 
+function isScopePosture(
+  value: unknown,
+  data: Pick<MonitoringReportScopeData, 'activity' | 'criticalConditions'>,
+  window: MonitoringReportWindow
+): boolean {
+  if (!hasShape(value, ['policy', 'coverage', 'burden', 'coverageAxis', 'burdenAxis', 'position'])) return false;
+  const { policy, coverage, burden } = value;
+  if (
+    !hasShape(policy, ['version', 'windowDays', 'reviewFireCount']) ||
+    policy.version !== MONITORING_REPORT_POSTURE_POLICY.version ||
+    policy.windowDays !== MONITORING_REPORT_POSTURE_POLICY.windowDays ||
+    policy.reviewFireCount !== MONITORING_REPORT_POSTURE_POLICY.reviewFireCount ||
+    !hasShape(coverage, ['assessedCritical', 'covered', 'gaps', 'unverified', 'unknownCriticality', 'deliveryTested']) ||
+    !isCount(coverage.assessedCritical) ||
+    !isCount(coverage.covered) ||
+    !isCount(coverage.gaps) ||
+    !isCount(coverage.unverified) ||
+    !isCount(coverage.unknownCriticality) ||
+    !isCount(coverage.deliveryTested) ||
+    coverage.assessedCritical !== coverage.covered + coverage.gaps + coverage.unverified
+  )
+    return false;
+  const critical = data.criticalConditions;
+  if (
+    coverage.assessedCritical !== critical.assessedCritical ||
+    coverage.unknownCriticality !== critical.unknownCriticality ||
+    coverage.deliveryTested !== critical.deliveryTested ||
+    coverage.covered > Math.min(critical.configuredMatches, critical.configuredRoutes) ||
+    coverage.gaps < Math.max(critical.verifiedGaps, critical.verifiedRouteGaps) ||
+    coverage.gaps > critical.verifiedGaps + critical.verifiedRouteGaps
+  )
+    return false;
+  const expectedBurden = monitoringReportPostureBurden(data.activity, window);
+  const keys = Object.keys(expectedBurden) as (keyof typeof expectedBurden)[];
+  if (!hasShape(burden, keys) || keys.some(key => burden[key] !== expectedBurden[key])) return false;
+  const { assessedCritical, covered, gaps, unverified, unknownCriticality, deliveryTested } = coverage;
+  const axes = deriveMonitoringReportPosture({
+    coverage: { assessedCritical, covered, gaps, unverified, unknownCriticality, deliveryTested },
+    burden: expectedBurden,
+  });
+  return axes.coverageAxis === value.coverageAxis && axes.burdenAxis === value.burdenAxis && axes.position === value.position;
+}
+
 function isScopeData(
   value: unknown,
   window: MonitoringReportWindow,
@@ -1615,6 +1705,7 @@ function isScopeData(
         'coverageSummary',
         'previousScan',
         'responseReadiness',
+        'posture',
       ]
     ) ||
     !isId(value.baselineVersion)
@@ -1661,6 +1752,7 @@ function isScopeData(
     !isRows(actions, LIMITS.actions, isAction) ||
     !isRows(costs, LIMITS.costs, isCost) ||
     !isActivity(activity, window) ||
+    (value.posture !== undefined && !isScopePosture(value.posture, { activity, criticalConditions }, window)) ||
     (value.previousScan !== undefined &&
       (!isPlainRecord(value.previousScan) ||
         (value.previousScan.coverageSummary !== undefined && value.coverageSummary === undefined) ||
@@ -1936,6 +2028,31 @@ function isDetailCaller(value: unknown): value is MonitoringReportDetailCaller {
       isOneOf(value.kind, ['user', 'service-principal', 'managed-identity']) &&
       (value.actorId === undefined || (typeof value.actorId === 'string' && /^[a-f0-9]{64}$/.test(value.actorId))))
   );
+}
+
+export function isMonitoringReportCallersResponse(value: unknown): value is MonitoringReportCallersResponse {
+  if (!hasShape(value, ['firedCount', 'unresolvedFireCount', 'omittedCallerCount', 'callers'])) return false;
+  const { firedCount, unresolvedFireCount, omittedCallerCount, callers } = value;
+  if (
+    !isCount(firedCount) ||
+    !isCount(unresolvedFireCount) ||
+    !isCount(omittedCallerCount) ||
+    !isList(
+      callers,
+      MONITORING_REPORT_MAX_CALLERS,
+      (row): row is MonitoringReportCallersResponse['callers'][number] =>
+        hasShape(row, ['caller', 'label', 'kind', 'firedCount']) &&
+        isBoundedPlainText(row.caller, 320) &&
+        isBoundedPlainText(row.label, 320) &&
+        isOneOf(row.kind, ['user', 'service-principal', 'managed-identity', 'unclassified']) &&
+        isCount(row.firedCount) &&
+        row.firedCount > 0
+    ) ||
+    !isUnique(callers, row => `${row.kind}:${row.caller.toLowerCase()}`)
+  )
+    return false;
+  const unlistedFires = firedCount - unresolvedFireCount - callers.reduce((sum, row) => sum + row.firedCount, 0);
+  return omittedCallerCount === 0 ? unlistedFires === 0 : callers.length === MONITORING_REPORT_MAX_CALLERS && unlistedFires >= omittedCallerCount;
 }
 
 function isDetailFiringRow(
