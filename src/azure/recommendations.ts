@@ -128,9 +128,17 @@ export function isRecommendationActionFixType(value: unknown): value is Recommen
 
 export interface RecommendationActionRollback {
   supported: boolean;
+  /** Published recovery capability. When absent, supported alone does not imply Undo from history. */
+  mode?: OneClickFixRollbackMode;
   description: string;
   limitations: string[];
 }
+
+/** A reviewed final setting value. The current resource value is obtained separately. */
+export type RecommendationActionPlannedSettingChange = { property: string; label: string } & (
+  | { targetValue: string | number | boolean; targetParameter?: never }
+  | { targetParameter: string; targetValue?: never }
+);
 
 export interface RecommendationActionCheck {
   label: string;
@@ -200,6 +208,8 @@ export interface RecommendationActionDefinition {
   requiredPermissions?: RecommendationActionRequiredPermissions;
   impactAssessment: RecommendationActionImpactAssessment;
   rollback: RecommendationActionRollback;
+  /** Intended settings published from the verified action, before any provider writes. */
+  plannedSettingChanges?: RecommendationActionPlannedSettingChange[];
   humanPreChecks: RecommendationActionCheck[];
   postValidation: RecommendationActionPostValidation[];
 }
