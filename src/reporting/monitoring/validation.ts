@@ -32,6 +32,7 @@ import {
   MONITORING_REPORT_CONFIGURATION_SOURCES,
   MONITORING_REPORT_COST_COMPONENTS,
   MONITORING_REPORT_LOG_AGGREGATIONS,
+  MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS,
   MONITORING_REPORT_LIMITS,
   MONITORING_REPORT_MACHINE_AGENTS,
   MONITORING_REPORT_RULE_FAMILIES,
@@ -75,6 +76,7 @@ import {
   type MonitoringReportRuleScope,
   type MonitoringReportRuleSignal,
   type MonitoringReportRule,
+  type MonitoringReportRuleQualityFinding,
   type MonitoringReportSettingComparison,
   type MonitoringReportTopologyEdgeKind,
   type MonitoringReportTopologyEdge,
@@ -754,10 +756,78 @@ function isRuleActivity(value: unknown): value is NonNullable<MonitoringReportRu
   );
 }
 
+function isRuleQualityFinding(value: unknown): value is MonitoringReportRuleQualityFinding {
+  if (!isPlainRecord(value) || !isExplanation(value.reason)) return false;
+  const keys = ['kind', 'reason'];
+  if (isOneOf(value.kind, MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS)) {
+    return (
+      hasShape(value, [...keys, 'affectedCriteriaCount']) &&
+      isCount(value.affectedCriteriaCount) &&
+      value.affectedCriteriaCount > 0 &&
+      value.affectedCriteriaCount <= LIMITS.logCriteria
+    );
+  }
+  switch (value.kind) {
+    case 'static-threshold-review':
+      return hasShape(value, [...keys, 'conditionId']) && isId(value.conditionId);
+    case 'baseline-timing-review':
+      return (
+        hasShape(value, [...keys, 'conditionId', 'settings']) &&
+        isId(value.conditionId) &&
+        isList(value.settings, 2, (setting): setting is 'window' | 'frequency' => isOneOf(setting, ['window', 'frequency']), 1) &&
+        isUnique(value.settings, setting => setting)
+      );
+    case 'frequency-exceeds-window':
+      return (
+        hasShape(value, [...keys, 'frequencySeconds', 'windowSeconds']) &&
+        isSeconds(value.frequencySeconds) &&
+        isSeconds(value.windowSeconds) &&
+        value.frequencySeconds > value.windowSeconds
+      );
+    case 'automatic-resolution-disabled':
+      return hasShape(value, keys);
+    case 'duplicate-detection':
+      return (
+        hasShape(value, [...keys, 'relatedRuleIds']) &&
+        isBoundedRows(value.relatedRuleIds, LIMITS.relatedQualityRules, isId) &&
+        value.relatedRuleIds.rows.length > 0 &&
+        isUnique(value.relatedRuleIds.rows, id => id)
+      );
+    case 'low-severity-interruptive-route':
+      return (
+        hasShape(value, [...keys, 'severity', 'channels']) &&
+        isOneOf(value.severity, ['sev3', 'sev4']) &&
+        isList(value.channels, 2, (channel): channel is 'sms' | 'voice' => isOneOf(channel, ['sms', 'voice']), 1) &&
+        isUnique(value.channels, channel => channel)
+      );
+    case 'mostly-short-lived':
+      return (
+        hasShape(value, [...keys, 'firedCount', 'knownDurationCount', 'shortLivedCount', 'thresholdSeconds']) &&
+        isCount(value.firedCount) &&
+        isCount(value.knownDurationCount) &&
+        isCount(value.shortLivedCount) &&
+        isSeconds(value.thresholdSeconds) &&
+        value.shortLivedCount > value.knownDurationCount / 2 &&
+        value.shortLivedCount <= value.knownDurationCount &&
+        value.knownDurationCount <= value.firedCount
+      );
+    default:
+      return false;
+  }
+}
+
 function isRule(value: unknown): value is MonitoringReportRule {
   const required = ['id', 'name', 'family', 'state', 'detail', 'scope', 'actionGroupIds', 'matchedConditionIds', 'evidence'];
   if (
-    !hasShape(value, required, ['severity', 'signal', 'resolution', 'muteActionsDurationSeconds', 'settingComparisons', 'activity']) ||
+    !hasShape(value, required, [
+      'severity',
+      'signal',
+      'resolution',
+      'muteActionsDurationSeconds',
+      'settingComparisons',
+      'qualityFindings',
+      'activity',
+    ]) ||
     !isId(value.id) ||
     !isLabel(value.name) ||
     !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
@@ -775,13 +845,29 @@ function isRule(value: unknown): value is MonitoringReportRule {
     !isOptional(value.activity, isRuleActivity)
   )
     return false;
-  const { settingComparisons, matchedConditionIds } = value;
+  const { settingComparisons, matchedConditionIds, qualityFindings } = value;
   if (matchedConditionIds.length > 0 && value.state !== 'enabled') return false;
   if (
     settingComparisons !== undefined &&
     (!isList(settingComparisons, LIMITS.ruleConditions, isSettingComparison, 1) ||
       !isUnique(settingComparisons, comparison => comparison.conditionId) ||
       !settingComparisons.every(comparison => matchedConditionIds.includes(comparison.conditionId)))
+  )
+    return false;
+  if (
+    qualityFindings !== undefined &&
+    (value.state !== 'enabled' ||
+      value.detail !== 'definition' ||
+      !isList(qualityFindings, LIMITS.ruleQualityFindings, isRuleQualityFinding, 1) ||
+      !isUnique(qualityFindings, finding => finding.kind) ||
+      !qualityFindings.every(finding => {
+        if ('conditionId' in finding) return matchedConditionIds.includes(finding.conditionId);
+        if (finding.kind === 'duplicate-detection') return !finding.relatedRuleIds.rows.includes(value.id as string);
+        if (finding.kind === 'low-severity-interruptive-route') return value.severity === finding.severity;
+        if (finding.kind === 'automatic-resolution-disabled') return value.resolution === 'manual';
+        if (finding.kind === 'mostly-short-lived') return isRuleActivity(value.activity) && value.activity.firedCount === finding.firedCount;
+        return !('affectedCriteriaCount' in finding) || value.family === 'log-search-rules';
+      }))
   )
     return false;
   // An inventory record proves only that a rule exists.

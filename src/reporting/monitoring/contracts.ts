@@ -22,6 +22,8 @@ export const MONITORING_REPORT_LIMITS = {
   ruleActionGroups: 10,
   ruleConditions: 20,
   ruleSettingComparisons: 10,
+  ruleQualityFindings: 10,
+  relatedQualityRules: 10,
   metricCriteria: 10,
   metricDimensions: 10,
   metricDimensionValues: 10,
@@ -410,6 +412,25 @@ export interface MonitoringReportSettingComparison {
   rows: { setting: (typeof MONITORING_REPORT_COMPARED_SETTINGS)[number]; current: string; reference: string }[];
 }
 
+export const MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS = [
+  'log-query-wildcard-search',
+  'log-query-no-explicit-time-filter',
+  'log-query-unaggregated-any-match',
+  'log-query-tables-unverified',
+] as const;
+
+/** An evidenced review candidate. It does not change a rule or its coverage classification. */
+export type MonitoringReportRuleQualityFinding = { reason: string } & (
+  | { kind: 'static-threshold-review'; conditionId: string }
+  | { kind: 'baseline-timing-review'; conditionId: string; settings: ('window' | 'frequency')[] }
+  | { kind: 'frequency-exceeds-window'; frequencySeconds: number; windowSeconds: number }
+  | { kind: (typeof MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS)[number]; affectedCriteriaCount: number }
+  | { kind: 'automatic-resolution-disabled' }
+  | { kind: 'duplicate-detection'; relatedRuleIds: ReportBoundedRows<string> }
+  | { kind: 'low-severity-interruptive-route'; severity: 'sev3' | 'sev4'; channels: ('sms' | 'voice')[] }
+  | { kind: 'mostly-short-lived'; firedCount: number; knownDurationCount: number; shortLivedCount: number; thresholdSeconds: number }
+);
+
 /** One collected rule, including disabled and inventory-only records and rules that match no condition. */
 export interface MonitoringReportRule {
   /** The same opaque identity used by findings and alert groups. */
@@ -431,6 +452,8 @@ export interface MonitoringReportRule {
   /** Matched baseline condition identities, bounded by the rule condition limit. */
   matchedConditionIds: string[];
   settingComparisons?: MonitoringReportSettingComparison[];
+  /** Review candidates supported by this scan's definition, routing or firing evidence. */
+  qualityFindings?: MonitoringReportRuleQualityFinding[];
   /** Absent when alert history is unobserved. Counts cover the report window. */
   /** Counts from the report's alert observation, calculated before limiting open-alert rows. */
   activity?: {

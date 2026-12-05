@@ -773,6 +773,33 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(accepts({ activity: { state: 'permission-denied' }, openAlerts: { state: 'permission-denied' } }), true);
   });
 
+  test(`${format} validates rule quality evidence without accepting raw rule payloads`, () => {
+    const sources = [
+      ...mapSources.filter(({ source }) => source !== 'log-search-rules'),
+      { source: 'log-search-rules', coverage: { state: 'complete', observedAtUtc: at, generationId: 'log-rules' } },
+    ];
+    const log = {
+      ...inventoryOnly,
+      state: 'enabled',
+      detail: 'definition',
+      evidence: [{ source: 'log-search-rules', evidenceId: inventoryOnly.id }],
+      signal: { kind: 'log-search', tables: ['AzureDiagnostics'] },
+    };
+    const review = { kind: 'log-query-unaggregated-any-match', affectedCriteriaCount: 1, reason: 'Review whether to group matching events.' };
+    const withQuality = (rule, qualityFindings) => {
+      const candidate = { ...rule, qualityFindings };
+      return accepts({ sources, rules: rule.id === ruleOne.id ? rows(candidate, inventoryOnly) : rows(ruleOne, candidate) });
+    };
+    assert.equal(withQuality(log, [review]), true);
+    assert.equal(withQuality(log, [review, review]), false);
+    assert.equal(withQuality(log, [{ ...review, affectedCriteriaCount: 0 }]), false);
+    assert.equal(withQuality(log, [{ ...review, query: 'private query' }]), false);
+    assert.equal(withQuality(ruleOne, [review]), false);
+    assert.equal(withQuality(inventoryOnly, [review]), false);
+    assert.equal(withQuality(ruleOne, [{ kind: 'static-threshold-review', conditionId: 'unmatched-condition', reason: 'Review.' }]), false);
+    assert.equal(withQuality(ruleOne, [{ kind: 'duplicate-detection', relatedRuleIds: rows(ruleOne.id), reason: 'Review overlap.' }]), false);
+  });
+
   test(`${format} keeps inventory-only rules unresolved and rule details display-safe`, () => {
     assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, signal: { kind: 'log-search', tables: ['Heartbeat'] } }) }), false);
     assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, matchedConditionIds: ['cpu'] }) }), false);

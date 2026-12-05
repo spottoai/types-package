@@ -122,6 +122,11 @@ and are designed in the
   measure column, comparison, threshold, failing periods and dimension names
   with value counts. Metric and log rule definitions can carry resolution
   behavior, and log rules can carry the configured notification mute duration.
+  An enabled rule with a collected definition may include bounded `qualityFindings`.
+  Each finding names the review and carries its baseline comparison reference,
+  timing, query criterion count, configured route, related rule IDs or measured
+  firing counts as applicable. The list contains review candidates. Query text,
+  private detection fingerprints and receiver identities stay out of the report.
   Query text, log dimension values, author notes and raw receiver values
   stay in their protected sources.
 - `openAlerts`: bounded rows with instance and rule references, target,
