@@ -1004,7 +1004,7 @@ export interface RecommendationActionAuditListResponse {
 }
 
 /** Result for one target of a 1-Click Fix attempt, as recorded by the provider engine. */
-export const SINGLE_CLICK_FIX_OUTCOMES = [
+export const ONE_CLICK_FIX_OUTCOMES = [
   'changed',
   'alreadyInTargetState',
   'targetStateVerifiedOnRetry',
@@ -1014,36 +1014,36 @@ export const SINGLE_CLICK_FIX_OUTCOMES = [
   'failed',
 ] as const;
 
-export type SingleClickFixOutcome = (typeof SINGLE_CLICK_FIX_OUTCOMES)[number];
+export type OneClickFixOutcome = (typeof ONE_CLICK_FIX_OUTCOMES)[number];
 
-export type SingleClickFixAuditStatus = 'running' | 'blocked' | 'succeeded' | 'failed';
+export type OneClickFixAuditStatus = 'running' | 'blocked' | 'succeeded' | 'failed';
 
 /** `rollback` rows record an undo of an earlier `apply` row. Rows written before this field existed are `apply`. */
-export type SingleClickFixAuditKind = 'apply' | 'rollback';
+export type OneClickFixAuditKind = 'apply' | 'rollback';
 
 /**
  * `onDemand`: the original values were saved and the change can be undone from history.
  * `automaticOnly`: the engine restores the original state only when its own post-change check fails.
  * `none`: the change cannot be reversed by the engine.
  */
-export type SingleClickFixRollbackMode = 'onDemand' | 'automaticOnly' | 'none';
+export type OneClickFixRollbackMode = 'onDemand' | 'automaticOnly' | 'none';
 
-export type SingleClickFixTrackedValue = boolean | number | string | null;
+export type OneClickFixTrackedValue = boolean | number | string | null;
 
 /** One tracked setting before and after the change. Non-primitive or oversized values are omitted. */
-export interface SingleClickFixTrackedChange {
+export interface OneClickFixTrackedChange {
   /** Tracked property path from the action definition. */
   property: string;
   /** Customer-readable label for the setting, when the action definition provides one. */
   label?: string;
-  before?: SingleClickFixTrackedValue;
-  after?: SingleClickFixTrackedValue;
+  before?: OneClickFixTrackedValue;
+  after?: OneClickFixTrackedValue;
 }
 
 /** One target of one 1-Click Fix attempt: GET /recommendations/azure/{companyId}/actions/audit. */
-export interface SingleClickFixAuditRecord {
+export interface OneClickFixAuditRecord {
   auditId: string;
-  kind: SingleClickFixAuditKind;
+  kind: OneClickFixAuditKind;
   subscriptionId: string;
   /** Absent when the fix targets the subscription itself. */
   resourceId?: string;
@@ -1063,10 +1063,10 @@ export interface SingleClickFixAuditRecord {
   requestedAt: string;
   startedAt: string;
   completedAt?: string;
-  status: SingleClickFixAuditStatus;
-  outcome?: SingleClickFixOutcome;
+  status: OneClickFixAuditStatus;
+  outcome?: OneClickFixOutcome;
   automaticRollbackExecuted: boolean;
-  rollbackMode?: SingleClickFixRollbackMode;
+  rollbackMode?: OneClickFixRollbackMode;
   /** On `rollback` records: the apply record that was undone. */
   rollbackOfAuditId?: string;
   /** On `apply` records that were undone. */
@@ -1075,21 +1075,21 @@ export interface SingleClickFixAuditRecord {
   rolledBackByUserId?: string;
   rolledBackByDisplayName?: string;
   trackedProperties: string[];
-  trackedChanges: SingleClickFixTrackedChange[];
+  trackedChanges: OneClickFixTrackedChange[];
   providerFailureCode?: string;
 }
 
-export interface SingleClickFixAuditPage {
-  records: SingleClickFixAuditRecord[];
+export interface OneClickFixAuditPage {
+  records: OneClickFixAuditRecord[];
   nextCursor?: string;
 }
 
 /** POST /recommendations/{providerName}/{companyId}/actions/audit/{auditId}/rollback */
-export interface SingleClickFixRollbackRequest {
+export interface OneClickFixRollbackRequest {
   reason?: string;
 }
 
-export interface SingleClickFixRollbackResponse {
+export interface OneClickFixRollbackResponse {
   success: true;
   eventId: string;
   message: string;

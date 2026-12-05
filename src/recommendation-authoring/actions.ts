@@ -1,9 +1,9 @@
 import type {
+  OneClickFixAuditRecord,
   RecommendationActionExecutionTarget,
   RecommendationActionFixType,
   RecommendationActionRequiredPermissions,
   RecommendationActionRollback,
-  SingleClickFixAuditRecord,
 } from '../azure/recommendations';
 import type { RecommendationAuthoringDiagnostic, RecommendationAuthoringResourceOutcome } from './contracts';
 
@@ -171,7 +171,7 @@ export interface AuthoredRecommendationActionExecutionBinding extends AuthoredRe
   recommendationRevisionId: string;
 }
 
-export interface AuthoredRecommendationActionAuditRecord extends SingleClickFixAuditRecord {
+export interface AuthoredRecommendationActionAuditRecord extends OneClickFixAuditRecord {
   resourceId: string;
   targetCount?: 1;
   authoredAction: AuthoredRecommendationActionRecipeRef & {
