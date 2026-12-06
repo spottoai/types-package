@@ -1087,6 +1087,8 @@ export interface OneClickFixAuditRecord {
   trackedProperties: string[];
   trackedChanges: OneClickFixTrackedChange[];
   providerFailureCode?: string;
+  /** Customer-safe reason a fix or Undo did not complete. */
+  failureMessage?: string;
 }
 
 export interface OneClickFixAuditPage {
