@@ -44,6 +44,33 @@ export interface ResourceByLocation {
     spendPrevious7Days?: number;
     spendPrevious7DaysAmortized?: number;
 }
+/**
+ * Rolling 30-day spend for one tag value in one subscription, published in
+ * `SubscriptionStats.resourcesByTag`. Tags are the effective tags the Cost Tree
+ * groups by: Spotto rule tags win over Azure tags for the same key (keys compared
+ * case-insensitively, values trimmed).
+ *
+ * Every published key's rows (values, the optional folded row and the optional
+ * untagged row) sum to the subscription's `spend30Days` (and the matching amortized
+ * and previous-window totals). Spend that matches no inventory resource counts as
+ * untagged for every key.
+ */
+export interface ResourceByTag {
+    /** Tag key in its most common casing in this subscription. */
+    tagKey: string;
+    /** Tag value; null is either the spend without this tag or, when `otherValueCount` is set, the folded remainder. */
+    tagValue: string | null;
+    /** Present (greater than 0) only on the folded remainder row: how many tag values were folded into it. */
+    otherValueCount?: number;
+    /** Resources in this row. */
+    resources: number;
+    /** Rolling 30-day spend on the same basis as the subscription's `spend30Days`, rounded to cents. Omitted only when the window is unavailable. */
+    spend30Days?: number;
+    spend30DaysAmortized?: number;
+    /** Spend over the 30 days before that, rounded to cents. Omitted only when the window is unavailable. */
+    spendPrevious30Days?: number;
+    spendPrevious30DaysAmortized?: number;
+}
 export interface ResourceTypeReference {
     type: string;
 }
