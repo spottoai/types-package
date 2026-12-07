@@ -40,23 +40,12 @@ export interface RecommendationAuthoringDefinition {
   };
 }
 
-type RecommendationAuthoringTagCheck = 'missingOrEmpty' | 'populated';
-
-/** Versioned Azure grammar and curated editor suggestions. Validation is authoritative for the query. */
+/** Versioned Azure query limits and complete rule examples for the editor. */
 export interface RecommendationAuthoringDetectorSchema {
   provider: 'azure';
   validatorVersion: string;
-  resourceTypes: { type: string; displayName: string }[];
-  /** Values are suggestions. When omitted, the editor can accept a location literal. */
-  locations: { supported: false } | { supported: true; values?: string[] };
-  /** Comparisons supported for resource type and location. */
-  comparisonOperators: ('==' | '!=' | '=~' | '!~')[];
-  tagOperators: { check: RecommendationAuthoringTagCheck; description: string }[];
-  fields: { path: string; type: string; description: string; absenceRule: string }[];
-  limits: { maxQueryLength: number; maxPredicates: number; maxLiteralLength: number };
-  canonicalSuffix: string;
-  /** Starting points checked against this version of the detector compiler. */
-  examples?: { title: string; description: string; query: string }[];
+  limits: { maxQueryLength: number };
+  examples?: { title: string; description: string; query: string; recommendation?: AuthoredRecommendationGuidance }[];
 }
 
 /** Presentation state for the saved draft. The detector query is the execution input. */

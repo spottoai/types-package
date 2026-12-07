@@ -67,18 +67,13 @@ report.outcome.receipt = { receiptId: 'worker-receipt', expiresAt: '2030-01-01T0
 const schema = {
   provider: 'azure',
   validatorVersion: 'validator-1',
-  resourceTypes: [{ type: 'microsoft.storage/storageaccounts', displayName: 'Storage accounts' }],
-  locations: { supported: true },
-  comparisonOperators: ['==', '!=', '=~', '!~'],
-  tagOperators: [{ check: 'missingOrEmpty', description: 'Match an untagged resource or an empty value.' }],
-  fields: [],
-  limits: { maxQueryLength: 4096, maxPredicates: 12, maxLiteralLength: 128 },
-  canonicalSuffix: 'project id = tolower(id) | order by id asc',
+  limits: { maxQueryLength: 4096 },
   examples: [
     {
       title: 'Find storage accounts without an Owner tag',
       description: 'Matches storage accounts with a missing or empty Owner tag.',
       query: "Resources | where type =~ 'microsoft.storage/storageaccounts' | where isempty(tostring(tags['Owner']))",
+      recommendation: definition.recommendation,
     },
   ],
 } satisfies RecommendationAuthoringDetectorSchema;
