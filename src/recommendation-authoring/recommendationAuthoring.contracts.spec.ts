@@ -7,8 +7,10 @@ import type {
   RecommendationAuthoringPreviewBinding,
   RecommendationAuthoringPreview,
   RecommendationAuthoringPreviewReport,
-  RecommendationAuthoringProposalRefinementRequest,
-  RecommendationAuthoringProposalResponse,
+  RecommendationAuthoringProposalAccepted,
+  RecommendationAuthoringProposalJob,
+  RecommendationAuthoringProposalRequest,
+  RecommendationAuthoringProposalWorkRequested,
   RecommendationAuthoringProjection,
   RecommendationAuthoringPublicationScope,
   RecommendationAuthoringRevisionDetail,
@@ -72,18 +74,18 @@ const schema = {
   fields: [],
   limits: { maxQueryLength: 4096, maxPredicates: 12, maxLiteralLength: 128 },
   canonicalSuffix: 'project id = tolower(id) | order by id asc',
+  examples: [
+    {
+      title: 'Find storage accounts without an Owner tag',
+      description: 'Matches storage accounts with a missing or empty Owner tag.',
+      query: "Resources | where type =~ 'microsoft.storage/storageaccounts' | where isempty(tostring(tags['Owner']))",
+    },
+  ],
 } satisfies RecommendationAuthoringDetectorSchema;
 const manualDraft = { ...definition } satisfies RecommendationAuthoringDraftRequest;
-const guidedDraft = {
+const describedDraft = {
   ...definition,
-  editor: {
-    mode: 'guided',
-    conditions: {
-      resourceType: 'microsoft.storage/storageaccounts',
-      location: 'australiaeast',
-      tags: [{ key: 'CostCenter', check: 'missingOrEmpty' }],
-    },
-  },
+  editor: { mode: 'query', prompt: 'Find storage accounts without an Owner tag' },
 } satisfies RecommendationAuthoringDraftRequest;
 const draftDetail = {
   recommendationId: 'rule-1',
@@ -108,7 +110,7 @@ const revisionPage = {
   revisions: [publishedRevision],
   continuationToken: 'next-page',
 } satisfies RecommendationAuthoringRevisionPage;
-const revisionDetail = { ...publishedRevision, definition, editor: guidedDraft.editor } satisfies RecommendationAuthoringRevisionDetail;
+const revisionDetail = { ...publishedRevision, definition, editor: describedDraft.editor } satisfies RecommendationAuthoringRevisionDetail;
 const libraryEntry = {
   recommendationId: 'rule-1',
   authoringCompanyId: 'msp',
@@ -120,27 +122,56 @@ const libraryEntry = {
   publication: { state: 'draft' },
   canReadSource: true,
 } satisfies RecommendationAuthoringLibraryEntry;
-const proposal = {
-  kind: 'proposal',
-  baseRevisionId: draftDetail.revisionId,
-  proposal: { definition, assumptions: [], suggestedCases: [] },
-  validation: {
-    outcome: 'invalid',
-    validatorVersion: schema.validatorVersion,
-    diagnostics: [{ code: 'unsupportedPredicate', message: 'Use a tag check.' }],
+const proposalRequest = {
+  provider: 'azure',
+  message: 'Add an Owner tag check to the rule in my editor',
+  current: definition,
+  conversation: [{ role: 'author', content: 'Find storage accounts in australiaeast' }],
+} satisfies RecommendationAuthoringProposalRequest;
+const accepted = { jobId: 'job-1' } satisfies RecommendationAuthoringProposalAccepted;
+const proposalWork = { companyId: 'msp', jobId: accepted.jobId } satisfies RecommendationAuthoringProposalWorkRequested;
+const job = {
+  ...accepted,
+  expiresAt: '2030-01-02T00:00:00Z',
+  submittedDigest: 'editor-snapshot-digest',
+} as const;
+const completed = {
+  ...job,
+  state: 'completed',
+  submitted: { current: proposalRequest.current, message: proposalRequest.message },
+  result: {
+    kind: 'proposal',
+    definition: {
+      ...definition,
+      recommendation: {
+        ...definition.recommendation,
+        headline: 'Make storage account ownership visible',
+        plainSummary: 'Review accounts missing an Owner tag.',
+        businessOwner: 'Infrastructure manager',
+        potentialBenefits: 'Clarify who can approve changes.',
+        keyConstraint: 'Use your company’s approved tag values.',
+        quickSteps: ['Confirm the owner.', 'Add the Owner tag.'],
+        considerations: ['Check existing tag conventions.'],
+        links: [{ name: 'Azure tagging', url: 'https://learn.microsoft.com/azure/azure-resource-manager/management/tag-resources' }],
+      },
+    },
+    assumptions: ['An empty Owner tag counts as missing.'],
+    validation: { outcome: 'valid', validatorVersion: schema.validatorVersion, detectorDigest: 'detector-digest' },
+    message: 'Review the proposed Owner tag check.',
   },
-  message: 'The proposed detector needs review.',
-} satisfies RecommendationAuthoringProposalResponse;
-const refinement = {
-  message: 'Explain this result',
-  baseRevisionId: draftDetail.revisionId,
-  previewId: pending.previewId,
-} satisfies RecommendationAuthoringProposalRefinementRequest;
+} satisfies RecommendationAuthoringProposalJob;
+const failed = { ...job, state: 'failed', reason: 'modelUnavailable' } satisfies RecommendationAuthoringProposalJob;
 
-// @ts-expect-error Guided drafts must include the form conditions.
-const incompleteGuidedDraft: RecommendationAuthoringDraftRequest = { ...definition, editor: { mode: 'guided' } };
-// @ts-expect-error Refinement must pin the draft revision.
-const unboundRefinement: RecommendationAuthoringProposalRefinementRequest = { message: 'Explain this result', previewId: pending.previewId };
+// @ts-expect-error Saved editor state uses query mode.
+const guidedDraft: RecommendationAuthoringDraftRequest = { ...definition, editor: { mode: 'guided' } };
+// @ts-expect-error The worker receives only the scoped job reference.
+const leakedProposalWork: RecommendationAuthoringProposalWorkRequested = { ...proposalWork, message: proposalRequest.message };
+// @ts-expect-error Completed jobs include the submitted snapshot for review after reload.
+const missingSnapshot: RecommendationAuthoringProposalJob = { ...job, state: 'completed', result: completed.result };
+// @ts-expect-error A discarded job exposes no submitted editor content.
+const discardedWithSnapshot: RecommendationAuthoringProposalJob = { ...job, state: 'discarded', submitted: completed.submitted };
+// @ts-expect-error Admission errors are separate from failures of accepted jobs.
+const invalidFailure: RecommendationAuthoringProposalJob = { ...job, state: 'failed', reason: 'quotaExceeded' };
 
 void scope;
 void unpublishedPreview;
@@ -151,7 +182,9 @@ void manualDraft;
 void revisionPage;
 void revisionDetail;
 void libraryEntry;
-void proposal;
-void refinement;
-void incompleteGuidedDraft;
-void unboundRefinement;
+void failed;
+void guidedDraft;
+void leakedProposalWork;
+void missingSnapshot;
+void discardedWithSnapshot;
+void invalidFailure;

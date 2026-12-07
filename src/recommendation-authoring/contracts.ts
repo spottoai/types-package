@@ -3,12 +3,32 @@ import type { RecommendationCategory } from '../azure/recommendations';
 export const RECOMMENDATION_AUTHORING_FEATURE_SET_KEY = 'recommendation_authoring';
 export const RECOMMENDATION_AUTHORING_PUBLICATION_FEATURE_KEY = 'recommendation_authoring_publication';
 
+type AuthoredRecommendationAssessmentLevel = 'High' | 'Medium' | 'Low';
+
 export interface AuthoredRecommendationGuidance {
   title: string;
   category: RecommendationCategory;
   description: string;
   guidance: string;
   conditionExplanation: string;
+  subCategory?: string;
+  headline?: string;
+  plainSummary?: string;
+  impact?: AuthoredRecommendationAssessmentLevel;
+  impactReason?: string;
+  effort?: AuthoredRecommendationAssessmentLevel;
+  effortHours?: number;
+  effortReason?: string;
+  risk?: AuthoredRecommendationAssessmentLevel;
+  riskReason?: string;
+  potentialBenefits?: string;
+  /** The role responsible for reviewing or acting on the recommendation. */
+  businessOwner?: string;
+  keyConstraint?: string;
+  quickSteps?: string[];
+  considerations?: string[];
+  /** Official or author-provided references validated as HTTPS URLs on save. */
+  links?: { name: string; url: string }[];
 }
 
 /** Portable content. The API assigns company ownership, IDs and publication state. */
@@ -35,20 +55,16 @@ export interface RecommendationAuthoringDetectorSchema {
   fields: { path: string; type: string; description: string; absenceRule: string }[];
   limits: { maxQueryLength: number; maxPredicates: number; maxLiteralLength: number };
   canonicalSuffix: string;
+  /** Starting points checked against this version of the detector compiler. */
+  examples?: { title: string; description: string; query: string }[];
 }
 
 /** Presentation state for the saved draft. The detector query is the execution input. */
-export type RecommendationAuthoringEditorState =
-  | {
-      mode: 'guided';
-      conditions: {
-        resourceType: string;
-        /** One location filter. The validator combines filters with AND. */
-        location?: string;
-        tags?: { key: string; check: RecommendationAuthoringTagCheck }[];
-      };
-    }
-  | { mode: 'query' };
+export type RecommendationAuthoringEditorState = {
+  mode: 'query';
+  /** Last accepted Describe prompt, up to 2,000 characters. Excluded from definition and detector digests. */
+  prompt?: string;
+};
 
 export interface RecommendationAuthoringDraftRequest extends RecommendationAuthoringDefinition {
   /** Omit when saving a manual or imported definition in query mode. */
@@ -185,35 +201,60 @@ export type RecommendationAuthoringRevisionDetail = RecommendationAuthoringRevis
   editor: RecommendationAuthoringEditorState;
 };
 
-export interface RecommendationAuthoringDraftProposal {
-  definition: RecommendationAuthoringDefinition;
-  assumptions: string[];
-  suggestedCases: { outcome: 'matched' | 'excluded'; description: string }[];
-}
-
-export interface RecommendationAuthoringProposalRequest {
+export interface RecommendationAuthoringProposalSnapshot {
+  /** The author's description, from 1 to 2,000 characters. */
   message: string;
-  conversation?: { role: 'user' | 'assistant'; content: string }[];
+  /** The definition in the editor at submission time, including unsaved edits. */
+  current?: RecommendationAuthoringDefinition;
 }
 
-export interface RecommendationAuthoringProposalRefinementRequest extends RecommendationAuthoringProposalRequest {
-  baseRevisionId: string;
-  /** Uses sanitized diagnostics from an authorized preview of this rule. */
-  previewId?: string;
+export interface RecommendationAuthoringProposalRequest extends RecommendationAuthoringProposalSnapshot {
+  provider: 'azure';
+  /** Up to ten earlier Describe turns, newest last. */
+  conversation?: { role: 'author' | 'assistant'; content: string }[];
 }
 
-export type RecommendationAuthoringProposalResponse =
+export interface RecommendationAuthoringProposalAccepted {
+  jobId: string;
+}
+
+/** The Azure request and authoring queues carry an opaque company-scoped job reference. */
+export interface RecommendationAuthoringProposalWorkRequested {
+  companyId: string;
+  jobId: string;
+}
+
+export type RecommendationAuthoringProposalResult =
   | {
       kind: 'proposal';
-      baseRevisionId?: string;
-      proposal: RecommendationAuthoringDraftProposal;
-      editor?: RecommendationAuthoringEditorState;
+      definition: RecommendationAuthoringDefinition;
       validation: RecommendationAuthoringValidation;
+      assumptions: string[];
       message: string;
     }
   | { kind: 'suggestions'; message: string; options: { title: string; summary: string }[] }
   | { kind: 'unsupported'; message: string }
   | { kind: 'clarification'; message: string };
+
+/** Terminal failures of an accepted job. Admission errors use HTTP status codes. */
+export type RecommendationAuthoringProposalFailure = 'timeout' | 'modelUnavailable' | 'aiDisabled' | 'permissionRevoked' | 'internal';
+
+export type RecommendationAuthoringProposalJob = {
+  jobId: string;
+  /** The job expires 24 hours after submission. */
+  expiresAt: string;
+  /** Lowercase hexadecimal SHA-256 of canonical UTF-8 JSON for the submitted snapshot. */
+  submittedDigest: string;
+} & (
+  | { state: 'queued' | 'running' | 'discarded' }
+  | {
+      state: 'completed';
+      /** The original editor content for before/after review after a reload. */
+      submitted: RecommendationAuthoringProposalSnapshot;
+      result: RecommendationAuthoringProposalResult;
+    }
+  | { state: 'failed'; reason: RecommendationAuthoringProposalFailure }
+);
 
 export type RecommendationAuthoringResourceOutcome = 'matched' | 'excluded' | 'unverifiable';
 
