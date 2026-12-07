@@ -20,6 +20,41 @@ export interface RecommendationAuthoringDefinition {
   };
 }
 
+type RecommendationAuthoringTagCheck = 'missingOrEmpty' | 'populated';
+
+/** Versioned Azure grammar and curated editor suggestions. Validation is authoritative for the query. */
+export interface RecommendationAuthoringDetectorSchema {
+  provider: 'azure';
+  validatorVersion: string;
+  resourceTypes: { type: string; displayName: string }[];
+  /** Values are suggestions. When omitted, the editor can accept a location literal. */
+  locations: { supported: false } | { supported: true; values?: string[] };
+  /** Comparisons supported for resource type and location. */
+  comparisonOperators: ('==' | '!=' | '=~' | '!~')[];
+  tagOperators: { check: RecommendationAuthoringTagCheck; description: string }[];
+  fields: { path: string; type: string; description: string; absenceRule: string }[];
+  limits: { maxQueryLength: number; maxPredicates: number; maxLiteralLength: number };
+  canonicalSuffix: string;
+}
+
+/** Presentation state for the saved draft. The detector query is the execution input. */
+export type RecommendationAuthoringEditorState =
+  | {
+      mode: 'guided';
+      conditions: {
+        resourceType: string;
+        /** One location filter. The validator combines filters with AND. */
+        location?: string;
+        tags?: { key: string; check: RecommendationAuthoringTagCheck }[];
+      };
+    }
+  | { mode: 'query' };
+
+export interface RecommendationAuthoringDraftRequest extends RecommendationAuthoringDefinition {
+  /** Omit when saving a manual or imported definition in query mode. */
+  editor?: RecommendationAuthoringEditorState;
+}
+
 export type RecommendationAuthoringPublicationScope =
   | { kind: 'companyOnly' }
   | { kind: 'companyAndDescendants' }
@@ -40,6 +75,16 @@ export interface RecommendationAuthoringLibraryEntry {
   recommendationId: string;
   authoringCompanyId: string;
   title: string;
+  category: RecommendationCategory;
+  updatedAt: string;
+  /** Stable author user ID. */
+  updatedBy: string;
+  /** Compares the draft and published definition digests. */
+  hasUnpublishedChanges: boolean;
+  /** Time the current publication revision was published. Absent before the first publication. */
+  publishedAt?: string;
+  /** Counts of eligible subscriptions by evaluation state, within the caller's access. */
+  evaluationSummary?: Record<RecommendationAuthoringEvaluationStatus['state'], number>;
   draftRevisionId?: string;
   publication: RecommendationAuthoringPublication;
   canReadSource: boolean;
@@ -92,17 +137,83 @@ export type RecommendationAuthoringValidation =
   | { outcome: 'valid'; validatorVersion: string; detectorDigest: string }
   | { outcome: 'invalid'; validatorVersion: string; diagnostics: RecommendationAuthoringDiagnostic[] };
 
+export type RecommendationAuthoringDraftValidation = RecommendationAuthoringValidation | { outcome: 'pending' } | { outcome: 'unavailable' };
+
 export interface RecommendationAuthoringDraftResponse {
   recommendationId: string;
   revisionId: string;
-  validation: RecommendationAuthoringValidation;
+  /** Draft writes queue validation. The public draft read returns the same revision with diagnostics once available. */
+  validation: RecommendationAuthoringDraftValidation;
 }
+
+export interface RecommendationAuthoringDraftDetail extends RecommendationAuthoringDraftResponse {
+  definition: RecommendationAuthoringDefinition;
+  /** Defaults to query mode for a definition saved without editor state. */
+  editor: RecommendationAuthoringEditorState;
+}
+
+export type RecommendationAuthoringRevisionSummary = {
+  revisionId: string;
+  createdAt: string;
+  /** Stable author user ID. */
+  createdBy: string;
+  /** Available after successful detector validation. */
+  detectorDigest?: string;
+  validation: { outcome: RecommendationAuthoringDraftValidation['outcome'] };
+} & (
+  | { kind: 'draft'; isActive: false }
+  | {
+      kind: 'published';
+      /** Whether the current publication record selects this revision. */
+      isActive: boolean;
+      publishedAt: string;
+      /** Stable publisher user ID. */
+      publishedBy: string;
+      scope: RecommendationAuthoringPublicationScope;
+    }
+);
+
+export interface RecommendationAuthoringRevisionPage {
+  /** Newest first. */
+  revisions: RecommendationAuthoringRevisionSummary[];
+  continuationToken?: string;
+}
+
+/** Source access is required to read an immutable revision's definition. */
+export type RecommendationAuthoringRevisionDetail = RecommendationAuthoringRevisionSummary & {
+  definition: RecommendationAuthoringDefinition;
+  editor: RecommendationAuthoringEditorState;
+};
 
 export interface RecommendationAuthoringDraftProposal {
   definition: RecommendationAuthoringDefinition;
   assumptions: string[];
   suggestedCases: { outcome: 'matched' | 'excluded'; description: string }[];
 }
+
+export interface RecommendationAuthoringProposalRequest {
+  message: string;
+  conversation?: { role: 'user' | 'assistant'; content: string }[];
+}
+
+export interface RecommendationAuthoringProposalRefinementRequest extends RecommendationAuthoringProposalRequest {
+  baseRevisionId: string;
+  /** Uses sanitized diagnostics from an authorized preview of this rule. */
+  previewId?: string;
+}
+
+export type RecommendationAuthoringProposalResponse =
+  | {
+      kind: 'proposal';
+      baseRevisionId?: string;
+      proposal: RecommendationAuthoringDraftProposal;
+      editor?: RecommendationAuthoringEditorState;
+      validation: RecommendationAuthoringValidation;
+      message: string;
+    }
+  | { kind: 'suggestions'; message: string; options: { title: string; summary: string }[] }
+  | { kind: 'unsupported'; message: string }
+  | { kind: 'clarification'; message: string };
 
 export type RecommendationAuthoringResourceOutcome = 'matched' | 'excluded' | 'unverifiable';
 
