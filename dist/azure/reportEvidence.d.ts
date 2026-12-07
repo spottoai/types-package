@@ -2,7 +2,7 @@ import type { CostSavingsSummaryBasis, CostSavingsAggregationPolicy } from './vi
 import type { ReportBoundedRows } from '../common/boundedRows';
 import type { ReportingStories, StoryFingerprint } from '../common/utilizationStories';
 import type { PortfolioSavingsContributionV2, ScenarioSavingsPotentialV2 } from './savings';
-import type { GlobalAdminLastSignInEvidence, GovernanceCoverageState, TenantMfaEnforcementStatus } from './governance';
+import type { GlobalAdminLastSignInEvidence, GlobalAdminPrincipal, GovernanceCoverageState, TenantMfaEnforcementStatus } from './governance';
 import type { SecureScoreEvidence } from './secureScore';
 import type { RegulatoryComplianceScoreboardSubscription, RegulatoryScoreSource } from './regulatoryComplianceScoreboard';
 import type { ReportDailySpend } from './reportDailySpend';
@@ -788,7 +788,8 @@ export interface TenantReportGlobalAdministrator {
     mfaStatus?: string;
     assignmentSource: string;
     assignmentModes: string[];
-    isPimBacked: boolean;
+    /** Unknown when the governance scan could not establish PIM backing. */
+    isPimBacked: GlobalAdminPrincipal['isPimBacked'];
     lastActivatedAt?: string;
     lastActivatedEvidence: string;
     /** Most recent sign-in timestamp under the basis declared by lastSignInEvidence. */

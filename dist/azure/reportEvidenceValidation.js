@@ -606,7 +606,7 @@ const isTenantPrincipal = (value) => (0, reportEvidenceValidationHelpers_1.isRec
     (0, reportEvidenceValidationHelpers_1.isString)(value.assignmentSource) &&
     (0, reportEvidenceValidationHelpers_1.isStringArray)(value.assignmentModes) &&
     value.assignmentModes.length <= 4 &&
-    typeof value.isPimBacked === 'boolean' &&
+    (typeof value.isPimBacked === 'boolean' || value.isPimBacked === 'unknown') &&
     (0, reportEvidenceValidationHelpers_1.isString)(value.lastActivatedEvidence) &&
     (0, reportEvidenceValidationHelpers_1.hasOptionalStrings)(value, ['displayName', 'userPrincipalName', 'mfaStatus', 'lastActivatedAt']) &&
     (0, reportEvidenceValidationHelpers_1.isOptionalBoolean)(value.accountEnabled) &&

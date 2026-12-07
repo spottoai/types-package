@@ -762,7 +762,7 @@ const isTenantPrincipal = (value: unknown): value is TenantReportGlobalAdministr
   isString(value.assignmentSource) &&
   isStringArray(value.assignmentModes) &&
   value.assignmentModes.length <= 4 &&
-  typeof value.isPimBacked === 'boolean' &&
+  (typeof value.isPimBacked === 'boolean' || value.isPimBacked === 'unknown') &&
   isString(value.lastActivatedEvidence) &&
   hasOptionalStrings(value, ['displayName', 'userPrincipalName', 'mfaStatus', 'lastActivatedAt']) &&
   isOptionalBoolean(value.accountEnabled) &&

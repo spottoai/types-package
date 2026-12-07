@@ -384,7 +384,7 @@ const tenantPack: TenantReportEvidencePack = {
         principalType: 'user',
         assignmentSource: 'direct',
         assignmentModes: ['permanent'],
-        isPimBacked: false,
+        isPimBacked: 'unknown',
         lastActivatedEvidence: 'none',
         lastSignInAt: '2026-09-10T00:00:00.000Z',
         lastSignInEvidence: 'last-successful-sign-in',

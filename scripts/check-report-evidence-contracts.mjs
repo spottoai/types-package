@@ -651,6 +651,13 @@ const invalidAssessmentIdentityHistory = structuredClone(history);
 invalidAssessmentIdentityHistory.periods[0].comparisonIdentities.regulatoryAssessmentKeys = rows(['display-label']);
 assert.equal(isSubscriptionReportHistory(invalidAssessmentIdentityHistory), false);
 
+const unknownPimTenant = structuredClone(tenantPack);
+unknownPimTenant.globalAdmins.principals.rows[0].isPimBacked = 'unknown';
+assert.equal(isTenantReportEvidencePack(unknownPimTenant), true);
+const invalidPimTenant = structuredClone(unknownPimTenant);
+invalidPimTenant.globalAdmins.principals.rows[0].isPimBacked = 'unverified';
+assert.equal(isTenantReportEvidencePack(invalidPimTenant), false);
+
 const unreconciledTenant = structuredClone(tenantPack);
 unreconciledTenant.mfa.summary.enforcement.notEnforced = 51;
 assert.equal(isTenantReportEvidencePack(unreconciledTenant), false);
