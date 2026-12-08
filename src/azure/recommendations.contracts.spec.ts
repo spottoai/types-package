@@ -1,11 +1,95 @@
 import type {
+  ApprovedRecommendationAction,
   HddOsRetirementRenderStrategyPayload,
   Recommendation,
+  RecommendationActionRequest,
+  RecommendationActionExecuteRequest,
+  RecommendationFixReadiness,
   RecommendationActionMetadata,
+  RecommendationActionFixType,
   RecommendationActionRequiredPermissions,
+  RecommendationActionSelection,
+  RecommendationFixOptionsRequest,
+  RecommendationFixOptionsResponse,
+  RecommendationEvidenceHint,
   RecommendationEffortEstimates,
+  RecommendationMetricEvidenceHint,
+  ResourceScopedRecommendation,
 } from './recommendations';
-import { RecommendationCategory } from './recommendations';
+import { ProviderName } from '../common/provider';
+import { RecommendationCategory, RECOMMENDATION_ACTION_FIX_TYPES } from './recommendations';
+
+const executeFix: RecommendationActionExecuteRequest = {
+  recommendationId: 'recommendation-1',
+  actionVersion: 'action-1',
+  target: { scope: 'providerScope', providerScopeId: 'subscription-1', targetSelection: 'allAffectedResources' },
+  idempotencyKey: 'request-1',
+};
+void executeFix;
+
+const executeWithSample: RecommendationActionExecuteRequest = {
+  ...executeFix,
+  // @ts-expect-error All affected resources are resolved by the server.
+  target: { scope: 'providerScope', providerScopeId: 'subscription-1', targetSelection: 'allAffectedResources', resourceIds: ['sample-1'] },
+};
+void executeWithSample;
+
+const needsCheck: RecommendationFixReadiness = { state: 'needsCheck', reason: 'missingFixType' };
+void needsCheck;
+
+const approvedDiskChange: ApprovedRecommendationAction = {
+  actionId: 'compute-disks_change-sku',
+  actionVersion: 'action-1',
+  parameters: { targetSku: 'StandardSSD_LRS' },
+  reviewedDiskSku: { diskId: 'disk-guid', currentSku: 'Premium_LRS' },
+};
+void approvedDiskChange;
+
+const approvedResize: ApprovedRecommendationAction = {
+  actionId: 'compute-virtualmachines_resize',
+  actionVersion: 'action-1',
+  reviewedVmResize: { vmId: 'vm-guid', currentSku: 'Standard_D4s_v5' },
+};
+void approvedResize;
+
+const clientSelection: RecommendationActionSelection = {
+  actionId: 'compute-virtualmachines_resize',
+  actionVersion: 'action-1',
+  // @ts-expect-error A client selection never carries the server-reviewed SKU baseline.
+  reviewedVmResize: { vmId: 'vm-guid', currentSku: 'Standard_D4s_v5' },
+};
+void clientSelection;
+
+const fixOptionsRequest: RecommendationFixOptionsRequest = {
+  recommendationId: 'compute-disks_change-sku',
+  providerScopeId: 'subscription-1',
+  resourceId: '/subscriptions/subscription-1/resourceGroups/rg/providers/Microsoft.Compute/disks/disk-1',
+};
+void fixOptionsRequest;
+
+const readyFixOptions: RecommendationFixOptionsResponse = {
+  state: 'ready',
+  targetSkus: ['StandardSSD_LRS'],
+  cloudAccountId: 'cloud-account-1',
+  actionSelection: { actionId: 'compute-disks_change-sku', actionVersion: 'review-1' },
+  humanPreChecks: [{ label: 'Workload', description: 'The disk is not needed at Premium performance.' }],
+};
+void readyFixOptions;
+
+const manualFixOptions: RecommendationFixOptionsResponse = { state: 'manual', targetSkus: [] };
+void manualFixOptions;
+
+const needsAccessWithAction: RecommendationFixOptionsResponse = {
+  state: 'needsAccess',
+  targetSkus: ['StandardSSD_LRS'],
+  // @ts-expect-error A fix that cannot run offers no action to send back.
+  actionSelection: { actionId: 'compute-disks_change-sku', actionVersion: 'review-1' },
+};
+void needsAccessWithAction;
+
+// @ts-expect-error One resource has one state; mixed applies only to aggregate readiness.
+const mixedFixOptions: RecommendationFixOptionsResponse = { state: 'mixed', targetSkus: [] };
+void mixedFixOptions;
 
 const effortEstimates: RecommendationEffortEstimates = {
   profiles: {
@@ -99,6 +183,22 @@ const legacyRecommendationWithoutEffortEstimates: Recommendation = {
   effortEstimates: undefined,
 };
 
+const recommendationWithSampledResourceIds: Recommendation = {
+  ...recommendationWithEffortEstimates,
+  id: 'rec-sampled-resource-ids',
+  resourceIds: ['/subscriptions/sub-dev/resourcegroups/rg-dev/providers/microsoft.compute/disks/disk-high-cost'],
+  resourcesCount: 315,
+};
+
+const allAffectedRecommendationActionRequest: RecommendationActionRequest = {
+  companyId: 'company-1',
+  providerName: ProviderName.Azure,
+  providerScopeId: 'sub-dev',
+  recommendationId: 'rec-sampled-resource-ids',
+  resourceIds: [],
+  targetSelection: 'allAffectedResources',
+};
+
 const hddRetirementRenderData: HddOsRetirementRenderStrategyPayload = {
   retirementDate: '2028-09-08',
   retirementLink: 'https://learn.microsoft.com/en-us/azure/virtual-machines/disks-hdd-os-retirement',
@@ -153,6 +253,7 @@ const recommendationAction: RecommendationActionMetadata = {
   description: 'Updates the storage account minimum TLS version to TLS 1.2.',
   estimatedDuration: '2-5 minutes',
   riskLevel: 'medium',
+  fixType: 'configuration',
   requiredPermissions: {
     provider: 'azure-rbac',
     scope: 'targetResource',
@@ -228,13 +329,59 @@ const recommendationWithAction: Recommendation = {
   action: recommendationAction,
 };
 
+const vmssCpuEvidenceHint: RecommendationMetricEvidenceHint = {
+  schemaVersion: 1,
+  kind: 'metric',
+  id: 'vmss-cpu-utilization',
+  resourceId: '/subscriptions/sub-dev/resourceGroups/rg-dev/providers/Microsoft.Compute/virtualMachineScaleSets/vmss-dev',
+  plotName: 'percentagecpu',
+  metricName: 'Percentage CPU',
+  sourceCollection: 'cpu-utilization',
+  metricNamespace: 'Microsoft.Compute/virtualMachineScaleSets',
+  aggregation: 'Average',
+  purpose: 'sizing',
+  preferredWindow: {
+    duration: 'P30D',
+  },
+  statistics: ['average', 'p95', 'maximum'],
+  thresholds: [
+    {
+      value: 40,
+      unit: 'percent',
+      label: 'Proceed only while p95 CPU remains below 40%',
+      role: 'gate',
+    },
+  ],
+  display: {
+    mode: 'inline-chart',
+    title: 'CPU utilization',
+    description: 'Utilization evidence supporting the proposed VM scale set capacity.',
+  },
+};
+
+const resourceScopedRecommendationWithEvidence: ResourceScopedRecommendation = {
+  ...recommendationWithEffortEstimates,
+  id: 'rec-vmss-right-size',
+  evidenceHints: [vmssCpuEvidenceHint],
+};
+
+const legacyResourceScopedRecommendationWithoutEvidence: ResourceScopedRecommendation = {
+  ...recommendationWithEffortEstimates,
+  id: 'rec-resource-scoped-legacy',
+};
+
 void effortEstimates;
 void recommendationWithEffortEstimates;
 void legacyRecommendationWithoutEffortEstimates;
+void recommendationWithSampledResourceIds;
+void allAffectedRecommendationActionRequest;
 void hddRetirementRenderData;
 void recommendationWithRenderStrategy;
 void recommendationAction;
 void recommendationWithAction;
+void vmssCpuEvidenceHint;
+void resourceScopedRecommendationWithEvidence;
+void legacyResourceScopedRecommendationWithoutEvidence;
 
 const missingEnterpriseProfile: RecommendationEffortEstimates = {
   // @ts-expect-error enterprise profile is required.
@@ -302,6 +449,16 @@ const invalidActionRiskLevel: RecommendationActionMetadata = {
   riskLevel: 'critical',
 };
 
+const actionWithoutFixType: RecommendationActionMetadata = { ...recommendationAction, fixType: undefined };
+
+const invalidActionFixType: RecommendationActionMetadata = {
+  ...recommendationAction,
+  // @ts-expect-error action fix type must use a published fix type.
+  fixType: 'delete',
+};
+
+const everyFixType: readonly RecommendationActionFixType[] = RECOMMENDATION_ACTION_FIX_TYPES;
+
 const invalidActionPermissionProvider: RecommendationActionRequiredPermissions = {
   ...recommendationAction.requiredPermissions!,
   // @ts-expect-error action permission provider must use the supported provider values.
@@ -314,6 +471,36 @@ const invalidActionPermissionScope: RecommendationActionRequiredPermissions = {
   scope: 'managementGroup',
 };
 
+const invalidEvidenceHintVersion: RecommendationEvidenceHint = {
+  ...vmssCpuEvidenceHint,
+  // @ts-expect-error metric evidence hint schema version must be supported.
+  schemaVersion: 2,
+};
+
+const invalidEvidenceHintPurpose: RecommendationMetricEvidenceHint = {
+  ...vmssCpuEvidenceHint,
+  // @ts-expect-error metric evidence purpose must use a supported decision role.
+  purpose: 'observability',
+};
+
+const invalidEvidenceThresholdRole: RecommendationMetricEvidenceHint = {
+  ...vmssCpuEvidenceHint,
+  thresholds: [
+    {
+      value: 40,
+      label: 'Unsupported threshold role',
+      // @ts-expect-error thresholds distinguish targets, gates and hard limits.
+      role: 'warning',
+    },
+  ],
+};
+
+const invalidEvidenceStatistic: RecommendationMetricEvidenceHint = {
+  ...vmssCpuEvidenceHint,
+  // @ts-expect-error only statistics supported by recommendation evidence are accepted.
+  statistics: ['median'],
+};
+
 void missingEnterpriseProfile;
 void invalidBreakdownShape;
 void invalidBulkProfileField;
@@ -321,3 +508,10 @@ void invalidHddCurrentStorageTier;
 void invalidActionRiskLevel;
 void invalidActionPermissionProvider;
 void invalidActionPermissionScope;
+void actionWithoutFixType;
+void invalidActionFixType;
+void everyFixType;
+void invalidEvidenceHintVersion;
+void invalidEvidenceHintPurpose;
+void invalidEvidenceThresholdRole;
+void invalidEvidenceStatistic;

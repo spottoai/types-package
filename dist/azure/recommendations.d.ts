@@ -1,9 +1,24 @@
 import type { Comment, CommentScope, RecommendationHistory } from './recommendationState';
 import type { ProviderScope } from '../common/provider';
+export * from './benefitAssessmentAdmission';
+export * from './reportAssessmentBindings';
+export type { CommitmentUnusedValueEvidence, CommitmentUnusedValueContext } from './commitmentUnusedValue';
+export { isCommitmentUnusedValueEvidence } from './commitmentUnusedValue';
 import { SecurityAssessmentStatus, SecurityImpact, SubscriptionSecurityStatus } from './security';
 import { SubscriptionSummaryLite } from './subscriptions';
-import { CostSavingsSummary, SavingsPotential, VmPricePerformanceInsights } from './views';
+import type { CostSavingsAggregationPolicy, CostSavingsSpendBasis, CostSavingsSummary, CurrencySavingsGroup, SavingsPotential, VmPricePerformanceInsights } from './views';
 import type { HaloRoutingOverrides } from '../integrations/halo';
+import type { AutotaskShareOverrides } from '../integrations/autotask';
+import type { AzureDevOpsShareOverrides } from '../integrations/azureDevOps';
+import type { GitHubShareOverrides } from '../integrations/github';
+import type { Tags } from '../tags';
+import type { AzurePortalVersionedArtifact } from './portalArtifacts';
+import type { RecommendationSystemTrackClassification } from './recommendationTracks';
+import type { LicensingRecommendationRenderData } from './licensing';
+import type { ResourceSimpleOptimizationProfile } from './resourceOptimization';
+import type { CostComposition, EstimateLens } from './costComposition.js';
+import type { PortfolioSavingsContributionV2, RecommendationSavingsUnavailableReason, SavingsAggregateV2, ScenarioSavingsPotentialV2 } from './savings.js';
+import type { MetricAggregationType } from './metrics.js';
 export declare enum RecommendationCategory {
     Cost = "Cost",
     Performance = "Performance",
@@ -14,6 +29,7 @@ export declare enum RecommendationCategory {
     OperationalExcellenceAlternative = "Operational Excellence"
 }
 export type RecommendationPriorityTier = 'must_do' | 'normal';
+export type RecommendationCostImpactUnit = 'percent';
 export type EffortEstimateProfileName = 'clickops' | 'devops' | 'enterprise';
 export interface RecommendationBaseScores {
     cost_optimization: number;
@@ -181,14 +197,76 @@ export interface HddOsRetirementRenderStrategyPayload {
     premiumSsdMonthlyDelta: number;
     disks: HddOsRetirementDiskRenderItem[];
 }
-export type RecommendationKnownRenderData = HddOsRetirementRenderStrategyPayload | VmPricePerformanceInsights;
+/**
+ * One reservation-purchase compatibility group within the currently loaded
+ * recommendation scope. The key includes the provider scope so independently
+ * actionable Azure subscriptions never collapse into one purchase group.
+ */
+export interface ReservedInstanceRecommendationCompatibilityGroup {
+    key: string;
+    providerScopeId: string;
+    sourceRecommendationIds: string[];
+    resourceIds: string[];
+    location: string;
+    skuName: string;
+    resourceType: string;
+    vmSizeFlexibilityGroup?: string;
+    platform?: 'linux' | 'windows' | 'unknown';
+}
+/**
+ * Presentation-family evidence for resource-specific Reserved Instance
+ * recommendations. Source IDs remain authoritative for resource-level joins;
+ * familyId is only the stable identity of the grouped recommendation surface
+ * and must not be used for recommendation state, audit, sharing or actions.
+ */
+export interface ReservedInstanceRecommendationRenderData {
+    kind: 'reserved-instance-opportunity';
+    familyId: 'benefits-resource-ri';
+    sourceRecommendationIds: string[];
+    compatibilityGroups: ReservedInstanceRecommendationCompatibilityGroup[];
+}
+export type RecommendationKnownRenderData = HddOsRetirementRenderStrategyPayload | VmPricePerformanceInsights | LicensingRecommendationRenderData | ReservedInstanceRecommendationRenderData;
 export type AnyRecommendationRenderData = Record<string, unknown>;
+export type RecommendationDecisionRelationshipKind = 'review_first' | 'alternative' | 'trade_off' | 'follow_up' | 'unlocks' | 'conflicts_with';
+export type RecommendationDecisionContextRole = 'primary' | 'alternative' | 'trade_off' | 'follow_up' | 'supporting';
+export type RecommendationDecisionReviewPriority = 'review_first' | 'normal';
+/**
+ * Resource-specific relationship from one recommendation to another.
+ * Used by UIs to explain alternatives and follow-ups without changing recommendation state.
+ */
+export interface RecommendationDecisionLink {
+    recommendationId: string;
+    kind: RecommendationDecisionRelationshipKind;
+    label?: string;
+    reason?: string;
+    condition?: string;
+}
+/**
+ * Resource-specific decision context for an existing recommendation.
+ * The recommendation remains independently visible and actionable by recommendationId.
+ */
+export interface RecommendationDecisionContext {
+    recommendationId: string;
+    role?: RecommendationDecisionContextRole;
+    reviewPriority?: RecommendationDecisionReviewPriority;
+    groupId?: string;
+    title?: string;
+    explanation?: string;
+    links: RecommendationDecisionLink[];
+    selectedLens?: EstimateLens;
+    costComposition?: CostComposition;
+}
 export interface Recommendation {
+    /** Exact current claim binding; absence alone never authorizes an enrolled native benefit. */
+    benefitAssessmentAdmission?: import('./benefitAssessmentAdmission').AzureBenefitAssessmentAdmissionV1;
+    /** Separate nonadditive exposure evidence; never include in savings totals. */
+    unusedCommitmentValue?: import('./commitmentUnusedValue').CommitmentUnusedValueEvidence;
     /** Business identity of a recommendation record (routing/state/sharing/dedupe). */
     id: string;
     name: string;
     category: RecommendationCategory;
     subCategory?: string;
+    aggregateDescription?: string;
     /** custom */
     type?: string;
     description?: string;
@@ -200,7 +278,11 @@ export interface Recommendation {
         url: string;
     }[];
     considerations?: string;
+    currency?: string;
     potentialBenefits?: string;
+    potentialMonthlySavings?: number;
+    /** Canonical savings projection attached by completed view producers. */
+    savings?: SavingsPotential;
     effort?: string;
     effortReason?: string;
     /** e.g. 10 hours */
@@ -209,8 +291,11 @@ export interface Recommendation {
     effortEstimates?: RecommendationEffortEstimates;
     risk?: string;
     riskReason?: string;
-    /** Could deprecate later */
+    severity?: string;
+    /** Relative cost percentage, e.g. -40 means a 40% reduction. Never a currency amount. */
     costImpact?: number;
+    /** Explicit discriminator for new payloads while legacy percentage-only payloads remain readable. */
+    costImpactUnit?: RecommendationCostImpactUnit;
     costImpactReason?: string;
     /*** costImpactDetails is deprecated **/
     performanceImpact?: number;
@@ -221,11 +306,20 @@ export interface Recommendation {
     resources?: ResourceReference[];
     /** Compact resource references for resource-specific detail payloads. */
     resourceIds?: string[];
+    /** Total affected resources when resourceIds is trimmed or sampled. */
+    resourcesCount?: number;
     /** only for security recommendations */
     securityImpactDetails?: SecurityImpact;
     /** whether the recommendation has been resolved or not, eg, Security Assessment is "Healthy" should be true */
     resolved?: boolean;
     securityAssessmentStatuses?: SecurityAssessmentStatus[];
+    /** Complete assessment counts retained by compact report evidence. */
+    securityAssessmentSummary?: {
+        unhealthyCount: number;
+        totalCount: number;
+    };
+    /** Reporting projection clipped editorial context; use the source finding instead of an inferred theme. */
+    reportingTextTruncated?: boolean;
     /** Deprecated fields, kept for compatibility */
     solution?: string;
     source?: string;
@@ -238,13 +332,15 @@ export interface Recommendation {
     /** Avoids conflict with RecommendationWithState.updatedAt */
     lastUpdatedTime?: string;
     /** Business story properties */
-    headline: string;
-    bottomLine: string;
-    plainSummary: string;
-    quickSteps: string[];
-    businessOwner: string;
-    keyConstraint: string;
-    validationEvidence: string;
+    title?: string;
+    headline?: string;
+    bottomLine?: string;
+    plainSummary?: string;
+    quickSteps?: string[];
+    businessOwner?: string;
+    keyConstraint?: string;
+    validationEvidence?: string;
+    read?: boolean;
     /** Technical playbook (only for multi-step implementations) */
     technicalPlaybook?: string;
     /** Static recommendation scoring metadata (library-level). */
@@ -258,6 +354,8 @@ export interface Recommendation {
     finalScore?: number;
     /** UI display-only normalized score (0-100). */
     normalizedScore?: number;
+    /** Optional system-track classification emitted from the checked-in recommendation registry. */
+    systemTrackClassification?: RecommendationSystemTrackClassification;
     /** Cross-feature linkage IDs used for deep links and related views. */
     linkingIds?: RecommendationLinkingIds;
     /** Optional UI render payload consumed by recommendation-specific components. */
@@ -287,9 +385,35 @@ export interface RecommendationSummary {
     low: number;
 }
 export interface RecommendationWithResources {
+    /** Effective provider-scope state after an authorized owner-bound read; dates are ISO UTC wire strings. */
+    recommendationState?: {
+        status: 'Active' | 'Dismissed';
+        /** Future dismissal end denotes Snoozed; expired dismissal reads Active without an effective end. */
+        statusEndAt?: string;
+        updatedAt?: string;
+    };
     recommendation: Recommendation;
+    /** Total affected resources when the resources array is trimmed or sampled. */
+    resourcesCount?: number;
     resources: RecommendationResource[];
+    /** Homogeneous-currency savings only. Omit for mixed-currency projections. */
     savings?: SavingsPotential;
+    /** Standalone recommendation scenario. This value is not portfolio-additive. */
+    scenarioSavings?: ScenarioSavingsPotentialV2;
+    /** Canonical producer-attributed contribution. This value is portfolio-additive. */
+    portfolioContribution?: PortfolioSavingsContributionV2;
+    /** Missing savings are a state, not zero. Omit when a canonical contribution is available. */
+    savingsUnavailableReason?: RecommendationSavingsUnavailableReason;
+    /** Canonical monetary values when present; `savings` must not contain mixed-currency amounts. */
+    savingsByCurrency?: CurrencySavingsGroup[];
+    /** Canonical resource ID that owns this recommendation savings amount for aggregation */
+    savingsOwnerResourceId?: string;
+    /** Resource IDs that may display this recommendation savings amount as context */
+    savingsDisplayResourceIds?: string[];
+    /** Billable component key used with the owner ID to prevent double counting */
+    billableComponentKey?: string;
+    /** Aggregation rule for this recommendation savings amount */
+    savingsAggregationPolicy?: CostSavingsAggregationPolicy;
 }
 /**
  * Contextual links from one recommendation row to other resources.
@@ -302,25 +426,158 @@ export interface RecommendationResourceAssociation {
     type?: string;
     relationship?: ResourceRelationship;
 }
+export type RecommendationSavingsCalculationBasis = 'actual-billing' | 'projected-monthly' | 'projected-runtime' | 'target-pricing' | 'commitment-pricing';
+export interface ResourceRecommendationSavingsDetails {
+    headlineScenario: {
+        id: string;
+        label: string;
+        action: string;
+        monthlySavings: number;
+        targetMonthlyCost: number;
+    };
+    affectedCost: {
+        label: string;
+        currentMonthlyCost: number;
+        savingsPercentage: number;
+    };
+    resourceSpend?: {
+        last30Days: number;
+        savingsPercentage: number;
+    };
+    calculationBasis: {
+        type: RecommendationSavingsCalculationBasis;
+        windowStart?: string;
+        windowEnd?: string;
+    };
+}
+export type RecommendationMetricEvidencePurpose = 'eligibility' | 'sizing' | 'validation' | 'risk' | 'cost-driver';
+export type RecommendationMetricEvidenceStatistic = 'average' | 'p95' | 'p99' | 'maximum' | 'minimum';
+export type RecommendationMetricEvidenceThresholdRole = 'target' | 'gate' | 'limit';
+export type RecommendationMetricEvidenceDisplayMode = 'inline-chart' | 'stat-strip';
+export interface RecommendationMetricEvidenceWindow {
+    /** ISO-8601 timestamp when the producer requires a fixed evidence window. */
+    start?: string;
+    /** ISO-8601 timestamp when the producer requires a fixed evidence window. */
+    end?: string;
+    /** ISO-8601 duration, such as P30D, when a relative window is sufficient. */
+    duration?: string;
+}
+export interface RecommendationMetricEvidenceThreshold {
+    value: number;
+    unit?: string;
+    label: string;
+    role: RecommendationMetricEvidenceThresholdRole;
+}
+export interface RecommendationMetricEvidenceDisplay {
+    mode: RecommendationMetricEvidenceDisplayMode;
+    title?: string;
+    description?: string;
+}
+/**
+ * Logical reference to metric evidence already available for one resource.
+ * It intentionally contains no time-series samples, storage URLs or authorization data.
+ */
+export interface RecommendationMetricEvidenceHint {
+    schemaVersion: 1;
+    kind: 'metric';
+    /** Stable identity for this hint within the recommendation. */
+    id: string;
+    /** Canonical Azure resource ID used to prevent cross-resource resolution. */
+    resourceId: string;
+    /** Preferred exact match for an existing MetricPlot.name when one is stable. */
+    plotName?: string;
+    /** Semantic metric identity used by the resolver and displayed to the user. */
+    metricName: string;
+    /** Collected metric group used to disambiguate repeated Azure metric names. */
+    sourceCollection?: string;
+    /** Azure Monitor metric namespace when available. */
+    metricNamespace?: string;
+    aggregation: MetricAggregationType;
+    purpose: RecommendationMetricEvidencePurpose;
+    preferredWindow?: RecommendationMetricEvidenceWindow;
+    statistics?: RecommendationMetricEvidenceStatistic[];
+    thresholds?: RecommendationMetricEvidenceThreshold[];
+    display?: RecommendationMetricEvidenceDisplay;
+}
+/** Versioned evidence-reference union; additional evidence kinds can be added without changing metric hints. */
+export type RecommendationEvidenceHint = RecommendationMetricEvidenceHint;
+/** A recommendation carrying a financial scenario scoped to one detailed resource artifact. */
+export interface ResourceScopedRecommendation extends Recommendation {
+    savingsDetails?: ResourceRecommendationSavingsDetails;
+    /** Optional logical references to evidence already present in this resource's detail artifacts. */
+    evidenceHints?: RecommendationEvidenceHint[];
+}
 export interface RecommendationResource {
     id: string;
     name: string;
     type: string;
-    spend: number;
-    spendAmortized: number;
+    resourceGroup?: string;
+    location?: string;
+    subscriptionId?: string;
+    subscriptionName?: string;
+    tags?: Record<string, string>;
+    spottoTags?: Tags;
+    createdTime?: string;
+    typeInfo?: {
+        name: string;
+        icon: string;
+        description: string;
+        product: string;
+        aliases?: string[];
+    };
+    /** Billed spend when proved by the producer; unresolved resource evidence omits it rather than fabricating zero. */
+    spend?: number;
+    /** Absent when the producer has no amortized evidence for every contributing billing row. */
+    spendAmortized?: number;
+    /** Rolling 30-day source partition used to present proved Azure-native resource spend. */
+    financialChargeSpend?: import('./financialChargePolicy.js').AzureResourceFinancialChargeSpendBreakdownV1;
+    /** Spend basis used to calculate this recommendation resource's savings. */
+    savingsBasis?: CostSavingsSpendBasis;
+    optimizationProfile?: ResourceSimpleOptimizationProfile;
     savings?: SavingsPotential;
+    /** Standalone recommendation scenario for this resource. This value is not portfolio-additive. */
+    scenarioSavings?: ScenarioSavingsPotentialV2;
+    /** Canonical producer-attributed contribution for this resource row. */
+    portfolioContribution?: PortfolioSavingsContributionV2;
+    /** Standalone saving for this recommendation on this resource. */
+    savingsDetails?: ResourceRecommendationSavingsDetails;
+    /** Canonical resource ID that owns this resource savings amount for aggregation */
+    savingsOwnerResourceId?: string;
+    /** Resource IDs that may display this resource savings amount as context */
+    savingsDisplayResourceIds?: string[];
+    /** Billable component key used with the owner ID to prevent double counting */
+    billableComponentKey?: string;
+    /** Aggregation rule for this resource savings amount */
+    savingsAggregationPolicy?: CostSavingsAggregationPolicy;
     currency?: string;
     currencySymbol?: string;
     relationship?: ResourceRelationship;
     associations?: RecommendationResourceAssociation[];
 }
-export interface RecommendationsView {
+export interface RecommendationsView extends AzurePortalVersionedArtifact {
+    /** Missing means legacy/unverified. Pending covers withheld assessment findings/counts, including nonfinancial expiry. */
+    benefitAssessmentCoverage?: import('./benefitAssessmentAdmission').AzureBenefitAssessmentCoverageV1;
+    /** Complete native assessment subjects collected before projection or row limits. */
+    benefitAssessmentDependencies?: import('./benefitAssessmentAdmission').AzureBenefitAssessmentDependenciesV1;
+    /** Current Azure scope state is awaiting matching publication; comment-only changes do not set this flag. */
+    recommendationStatePendingPublication?: boolean;
     recommendations: RecommendationWithResources[];
     securityImpactDetails?: SecurityImpact[];
     subscriptionSecurityStatus?: SubscriptionSecurityStatus;
+    /** Homogeneous-currency savings only. Omit for mixed-currency projections. */
     savings?: SavingsPotential;
+    /** Scope savings are unavailable rather than zero when claims cannot be qualified. */
+    savingsUnavailableReason?: RecommendationSavingsUnavailableReason;
+    /** Canonical monetary values when present; `savings` must not contain mixed-currency amounts. */
+    savingsByCurrency?: CurrencySavingsGroup[];
     subscription: SubscriptionSummaryLite;
     costSavingsSummary?: CostSavingsSummary;
+    /** Authoritative additive savings total for this complete recommendation scope. */
+    savingsAggregate?: SavingsAggregateV2;
+    /** Fixed Marketplace-excluding authority for newly generated formal financial reports. */
+    formalFinancialAuthority?: import('./financialChargePolicy.js').AzurePolicyBoundSavingsAggregateV1;
+    /** Strict billing input; unavailable rather than numeric when source coverage is partial. */
+    chargeableSavings?: import('./financialChargePolicy.js').AzureChargeableSavingsV1;
 }
 export interface ResourceId {
     id: string;
@@ -329,6 +586,7 @@ export interface ResourceReference {
     id: string;
     name: string;
     type?: string;
+    subscriptionName?: string;
     savings?: SavingsPotential;
     currency?: string;
     currencySymbol?: string;
@@ -389,11 +647,15 @@ export interface DismissRecommendationRequest extends RecommendationActionReques
     dismissReason: string;
 }
 export interface ShareRecommendationRequest extends RecommendationActionRequest {
-    shareType: 'email' | 'slack' | 'teams' | 'jira' | 'halo' | 'connectwise';
+    shareType: 'email' | 'slack' | 'teams' | 'jira' | 'halo' | 'connectwise' | 'autotask' | 'azuredevops' | 'github';
     email?: string;
     halo?: HaloRoutingOverrides;
     connectwise?: ConnectWiseRoutingFields;
+    autotask?: AutotaskShareOverrides;
+    azuredevops?: AzureDevOpsShareOverrides;
+    github?: GitHubShareOverrides;
 }
+export type RecommendationActionTargetSelection = 'selectedResources' | 'allAffectedResources';
 export interface RecommendationActionRequest extends ProviderScope {
     /** `providerScope` maps to subscription identity for Azure providers. */
     scope?: CommentScope;
@@ -406,6 +668,8 @@ export interface RecommendationActionRequest extends ProviderScope {
     recommendationId: string;
     recommendationTitle?: string;
     resourceIds: string[];
+    /** Whether resourceIds are the exact selected targets or a sampled display subset for an all-affected action. */
+    targetSelection?: RecommendationActionTargetSelection;
     resourceGroupName?: string;
     companyId: string;
     byUserId?: string;

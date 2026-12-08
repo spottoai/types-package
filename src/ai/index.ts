@@ -1,5 +1,24 @@
 /** Common AI interfaces shared between frontend and backend */
 
+import type { AIChatAnswerNextActionV1, AIChatDrillDownInvocationV1, AIChatFollowUpSuggestionV1 } from './followUps.js';
+import type { AIChatAnswerPresentationV1 } from './answerPresentation.js';
+import type { AIChatGroundingSummary, AIEnvironmentEvidenceMatch } from './grounding.js';
+import type { CompanyContextSource, CompanyContextUsage } from '../company/companyContext';
+import type {
+  AIChatWorkspaceArtifact,
+  AIChatWorkspaceArtifactDataMode,
+  AIChatWorkspaceArtifactFailureReason,
+  AIChatWorkspaceArtifactKind,
+  AIChatWorkspaceArtifactPlacement,
+} from './workspaceArtifacts.js';
+
+export * from './grounding.js';
+export * from './followUps.js';
+export * from './conversationHistory.js';
+export * from './workspaceArtifacts.js';
+export * from './workspaceGraph.js';
+export * from './answerPresentation.js';
+
 export type AIResponseStatus = 'complete' | 'needsClarification' | 'needsMoreMetrics';
 
 export type RecommendationPillar = 'Cost Optimization' | 'Performance Efficiency' | 'Security' | 'Reliability' | 'Operational Excellence';
@@ -35,6 +54,7 @@ export interface PageContext {
   companyId: string;
   subscriptionIds?: string[];
   cloudAccountId?: string;
+  resourceIds?: string[];
   resourceId?: string;
   recommendationId?: string;
   pageUrl?: string;
@@ -55,6 +75,22 @@ export type AIChatMode = 'page' | 'workspace';
 export type AIChatResponseMode = 'fast' | 'thinking';
 
 export type AIChatResolvedResponseMode = AIChatResponseMode | 'adaptive';
+
+export type AIChatOutputContract = 'customerDecisionBrief';
+
+export interface AICustomerDecisionBriefOutput {
+  headline: string;
+  businessOutcomes: [string, string];
+  costOfDelay: [string, string];
+  decisionRequired: string;
+}
+
+export interface AICustomerDecisionBriefContractOutput {
+  contract: 'customerDecisionBrief';
+  value: AICustomerDecisionBriefOutput;
+}
+
+export type AIChatContractOutput = AICustomerDecisionBriefContractOutput;
 
 type AIWorkspaceScopePolicyOutcome = 'accepted' | 'intersected' | 'rejected';
 
@@ -89,6 +125,12 @@ type AIWorkspaceScopeExplicitRequest = {
 } & AIWorkspaceScopeExplicitIdentifiers;
 
 export type AIWorkspaceScopeRequest = AIWorkspaceScopeAllAuthorizedRequest | AIWorkspaceScopeExplicitRequest;
+
+/** A single company Space. The server resolves eligible references and any admitted resource scope. */
+export interface AIWorkspaceSpaceScopeRequest {
+  mode: 'space';
+  companyId: string;
+}
 
 export interface AIResolvedWorkspaceScope {
   companyIds: string[];
@@ -141,6 +183,18 @@ type AIChatDegradedReasonCode =
   | 'AI_MCP_PARTIAL_FAILURE'
   | 'AI_TOOL_TIMEOUT'
   | 'AI_TOOL_PARTIAL_FAILURE'
+  /** A tool result was withheld or summarised because it exceeded the model-visible size budget; no tool failed. */
+  | 'AI_TOOL_RESULT_COMPACTED'
+  /** An analysis role (specialist, critic, synthesis) ran past its model-call timeout; no tool failed. */
+  | 'AI_SPECIALIST_TIMEOUT'
+  /** The interactive analysis turn budget was exhausted; the answer was finished from the results so far. */
+  | 'AI_ANALYSIS_BUDGET_EXHAUSTED'
+  /** The model refused the request as larger than its context; the turn retried with a compacted request. */
+  | 'AI_MODEL_CONTEXT_EXCEEDED'
+  /** The provider failed while generating (Azure "model produced invalid content" / server_error); retried with a compacted request. */
+  | 'AI_MODEL_INVALID_OUTPUT'
+  /** One model call of the generic loop ran past its wall-clock timeout; retried with a compacted request. */
+  | 'AI_MODEL_CALL_TIMEOUT'
   | 'AI_DEGRADED_NO_PATH';
 
 type AIChatOrchestrationReasonCode =
@@ -359,12 +413,28 @@ export interface AIPlannerWorkItem {
   priority: AIPlannerPriority;
 }
 
+/**
+ * Filter intent for a planned retrieval step: when the step's result comes back capped or
+ * withheld, the retrieval executor issues `query_tool_result` over the held complete result with
+ * this query (same grammar as the tool, without `callId`).
+ */
+export interface AIRetrievalStepQuery {
+  path?: string;
+  where?: Array<{ field: string; op: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains' | 'startsWith' | 'in' | 'exists'; value?: unknown }>;
+  search?: string;
+  fields?: string[];
+  sort?: { field: string; direction?: 'asc' | 'desc' };
+  limit?: number;
+  offset?: number;
+}
+
 export interface AIPlannerRetrievalStep {
   retrievalId: string;
   toolName: string;
   purpose: string;
   arguments: Record<string, unknown>;
   required: boolean;
+  query?: AIRetrievalStepQuery;
 }
 
 export interface AIPlannerOutput {
@@ -392,6 +462,7 @@ export interface AIChatCitation {
   snippet?: string;
   toolName?: string;
   retrievedAt: string;
+  companyContextSource?: CompanyContextSource;
 }
 
 export interface AIChatAssistantProfileSummary {
@@ -413,7 +484,7 @@ export interface AIChatToolPolicySummary {
   summary: string;
 }
 
-export type AIChatRetrievalSourceType = 'operational' | 'memory' | 'knowledge' | 'external';
+export type AIChatRetrievalSourceType = 'operational' | 'memory' | 'knowledge' | 'external' | 'environment';
 
 export interface AIChatSourcePolicySummary {
   sourceTypes: AIChatRetrievalSourceType[];
@@ -471,6 +542,8 @@ export interface AIChatEvidenceCoverage {
   evidenceGroups: AIChatEvidenceGroup[];
   citationCoverage: AIChatCitationCoverage;
   memoryMatches?: AIChatMemoryMatch[];
+  environmentMatches?: AIEnvironmentEvidenceMatch[];
+  companyContext?: CompanyContextUsage;
 }
 
 export interface AIChatRuntimeEvalSignals {
@@ -653,6 +726,7 @@ export interface AISynthesisOutput {
   unresolvedGaps: string[];
   confidence: number;
   disagreement: boolean;
+  customerDecisionBrief?: AICustomerDecisionBriefOutput;
 }
 
 export interface AICriticOutput {
@@ -793,12 +867,23 @@ export interface AIChatProgressEntry {
 
 export type AIChatApprovalState = 'pending' | 'approved' | 'rejected' | 'consumed' | 'expired' | 'completed' | 'failed';
 
+export interface AIChatApprovalActionPreview {
+  /** Normalized tool arguments as the server will execute them; credentials redacted, recipients and destinations visible. */
+  arguments: Record<string, unknown>;
+  /** The exact payload hash bound to this challenge; the server matches it before executing. */
+  payloadHash?: string;
+  /** True when the arguments were too large to show in full. */
+  truncated?: boolean;
+}
+
 export interface AIChatApprovalRecord {
   runId: string;
   challengeId: string;
   state: AIChatApprovalState;
   actionSummary: string;
   actionType?: string;
+  /** What the approver is actually approving. Present on approvalRequired/runPaused events. */
+  actionPreview?: AIChatApprovalActionPreview;
   requiredRole: string;
   riskLevel: 'low' | 'medium' | 'high';
   idempotencyKey: string;
@@ -842,6 +927,7 @@ export interface AIChatSkillPackDescriptor {
 export interface AIChatToolDescriptor {
   toolName: string;
   source: 'internal' | 'mcp' | `mcp:${string}` | string;
+  retrievalSourceType?: AIChatRetrievalSourceType;
   providerId?: string;
   providerTitle?: string;
   providerCapabilities?: string[];
@@ -885,6 +971,8 @@ export interface AIChatTurnSnapshot {
 }
 
 export interface AIChatFinalSnapshot {
+  /** Optional for historical/ordinary responses; authoritative only after finalization. */
+  answerPresentation?: AIChatAnswerPresentationV1;
   /**
    * Authoritative final turn state. Additional stage outputs are additive sidecars.
    */
@@ -904,6 +992,7 @@ export interface AIChatFinalSnapshot {
   sourcePolicySummary?: AIChatSourcePolicySummary;
   queuedPrompt?: AIChatQueuedPromptState;
   evidenceCoverage?: AIChatEvidenceCoverage;
+  grounding?: AIChatGroundingSummary;
   reconnectState?: AIChatReconnectState;
   degradedState?: AIChatDegradedState;
   collaborationRun?: AIChatCollaborationRun;
@@ -911,6 +1000,7 @@ export interface AIChatFinalSnapshot {
 }
 
 export interface AIChatAuditArtifact {
+  answerPresentation?: AIChatAnswerPresentationV1;
   conversationId: string;
   runId: string;
   turnId: string;
@@ -932,6 +1022,7 @@ export interface AIChatAuditArtifact {
   sourcePolicySummary?: AIChatSourcePolicySummary;
   queuedPrompt?: AIChatQueuedPromptState;
   evidenceCoverage?: AIChatEvidenceCoverage;
+  grounding?: AIChatGroundingSummary;
   reconnectState?: AIChatReconnectState;
   degradedState?: AIChatDegradedState;
   collaborationRun?: AIChatCollaborationRun;
@@ -977,22 +1068,40 @@ interface AIChatRunStartRequestPage extends AIChatRequestBase {
   action: 'start';
   chatMode: 'page';
   input: string;
+  /** A click on a visual of an earlier turn; the server rebuilds the question and ignores `input`. */
+  drillDown?: AIChatDrillDownInvocationV1;
   pageContext: PageContext;
+  outputContract?: AIChatOutputContract;
+  spaceId?: never;
   workspaceScope?: never;
   runId?: never;
 }
 
-interface AIChatRunStartRequestWorkspace extends AIChatRequestBase {
+interface AIChatRunStartRequestWorkspaceBase extends AIChatRequestBase {
   action: 'start';
   chatMode: 'workspace';
   input: string;
+  /** A click on a visual of an earlier turn; the server rebuilds the question and ignores `input`. */
+  drillDown?: AIChatDrillDownInvocationV1;
   /**
    * Workspace turns may still include page context when launched from a page,
    * but pure workspace turns rely on workspaceScope alone.
    */
   pageContext?: PageContext;
-  workspaceScope: AIWorkspaceScopeRequest;
+  outputContract?: never;
 }
+
+type AIChatRunStartRequestWorkspace = AIChatRunStartRequestWorkspaceBase &
+  (
+    | { spaceId?: never; workspaceScope: AIWorkspaceScopeRequest }
+    | {
+        /** Binds a workspace conversation to the server-authorized Space in its company. */
+        spaceId: string;
+        workspaceScope: AIWorkspaceSpaceScopeRequest;
+        pageContext?: never;
+        drillDown?: never;
+      }
+  );
 
 export type AIChatRunStartRequest = AIChatRunStartRequestPage | AIChatRunStartRequestWorkspace;
 
@@ -1003,6 +1112,8 @@ export interface AIChatRunResumeRequest extends AIChatRequestBase {
   chatMode?: AIChatMode;
   pageContext?: PageContext;
   workspaceScope?: AIWorkspaceScopeRequest;
+  outputContract?: never;
+  spaceId?: never;
   input?: string;
   approvalDecision?: AIChatApprovalDecision;
   resume: AIChatRunResumeDirective;
@@ -1012,8 +1123,15 @@ export type AIChatRunRequest = AIChatRunStartRequest | AIChatRunResumeRequest;
 
 export type AIChatRequest = AIChatRunRequest;
 
+export interface AIChatSpaceSummary {
+  id: string;
+  name: string;
+}
+
 export interface AIConversationScopeMetadata {
   chatMode?: AIChatMode;
+  /** Omitted if the conversation has no Space or the viewer cannot access its identity. */
+  space?: AIChatSpaceSummary;
   resolvedWorkspaceScope?: AIResolvedWorkspaceScope;
   selectedSkillPackIds?: AIChatSkillId[];
 }
@@ -1044,6 +1162,45 @@ export interface AIChatConversationFeedbackUpdateResponse {
   updatedAt: string;
 }
 
+/** Maximum length of the optional free-text comment attached to per-turn feedback. */
+export const AI_CHAT_TURN_FEEDBACK_COMMENT_MAX_LENGTH = 1000;
+
+/**
+ * Number of per-turn feedback records retained on a conversation. The conversation blob stays the
+ * authoritative record, so the newest records win once the bound is reached.
+ */
+export const AI_CHAT_TURN_FEEDBACK_MAX_RECORDS = 200;
+
+/**
+ * Durable per-question feedback for a single answered turn (review finding U-12).
+ *
+ * `turnId` is the public identifier used by the mutation endpoint and by the Portal, while
+ * `questionIndex` is the zero-based index of the user message the turn answered and `responseId`
+ * is retained as internal mapping metadata for transcript reconciliation.
+ */
+export interface AIChatTurnFeedback {
+  turnId: string;
+  questionIndex: number;
+  responseId?: string;
+  feedback: AIChatConversationFeedback | null;
+  comment?: string;
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export interface AIChatTurnFeedbackUpdateRequest {
+  feedback: AIChatConversationFeedback | null;
+  comment?: string;
+}
+
+export interface AIChatTurnFeedbackUpdateResponse {
+  conversationId: string;
+  turnId: string;
+  feedback: AIChatConversationFeedback | null;
+  comment?: string;
+  updatedAt: string;
+}
+
 export interface AIChatUsage {
   promptTokens: number;
   completionTokens: number;
@@ -1051,6 +1208,7 @@ export interface AIChatUsage {
 }
 
 export interface AIChatTerminalSnapshot {
+  answerPresentation?: AIChatAnswerPresentationV1;
   conversationId: string;
   runId: string;
   run: AIChatRunState;
@@ -1061,9 +1219,12 @@ export interface AIChatTerminalSnapshot {
   resolvedResponseMode?: AIChatResolvedResponseMode;
   chatMode?: AIChatMode;
   resolvedScope?: AIResolvedWorkspaceScope;
+  /** Space context differs from the previous completed turn. */
+  spaceContextChanged?: boolean;
   classification?: AIChatClassificationMetadata;
   routing?: AIChatRoutingMetadata;
   structuredResponse?: StructuredAIResponse;
+  contractOutput?: AIChatContractOutput;
   usage?: AIChatUsage;
   answer?: string;
   completionReason?: string;
@@ -1073,20 +1234,28 @@ export interface AIChatTerminalSnapshot {
   sourcePolicySummary?: AIChatSourcePolicySummary;
   queuedPrompt?: AIChatQueuedPromptState;
   evidenceCoverage?: AIChatEvidenceCoverage;
+  grounding?: AIChatGroundingSummary;
   reconnectState?: AIChatReconnectState;
   degradedState?: AIChatDegradedState;
   collaborationRun?: AIChatCollaborationRun;
+  /** Optional while pre-workspace producers and consumers drain. */
+  workspaceArtifacts?: AIChatWorkspaceArtifact[];
+  /** Follow-up questions derived from this answer; absent when none were produced. */
+  followUpSuggestions?: AIChatFollowUpSuggestionV1[];
+  /** Navigation buttons for this answer (at most three); absent when none apply. */
+  nextActions?: AIChatAnswerNextActionV1[];
 }
 
 /**
  * Canonical lowerCamelCase SSE event vocabulary for the target chat runtime.
  */
-export type AIChatStreamEventName =
+export type AIChatCanonicalStreamEventName =
   | 'runStarted'
   | 'runStatus'
   | 'runPaused'
   | 'runResumed'
   | 'runCompleted'
+  | 'runFailed'
   | 'scopeResolved'
   | 'pageSnapshotBuilt'
   | 'toolAffordanceBuilt'
@@ -1096,6 +1265,7 @@ export type AIChatStreamEventName =
   | 'planUpdated'
   | 'commentary'
   | 'progressUpdate'
+  | 'guardrailTriggered'
   | 'toolCall'
   | 'toolResult'
   | 'toolError'
@@ -1104,13 +1274,23 @@ export type AIChatStreamEventName =
   | 'formatterStarted'
   | 'formatterCompleted'
   | 'message'
+  | 'answerDraft'
+  | 'answerDraftReset'
   | 'citation'
-  /**
-   * @deprecated Use `runCompleted`.
-   */
-  | 'done'
+  | 'artifactStarted'
+  | 'artifactCompleted'
+  | 'artifactFailed'
   | 'error'
-  | 'ping';
+  | 'ping'
+  | 'turnDiagnostics';
+
+/**
+ * Legacy terminal event accepted only during the runCompleted migration.
+ * New producers and protocol assertions must use AIChatCanonicalStreamEventName.
+ */
+export type AIChatCompatibilityStreamEventName = 'done';
+
+export type AIChatStreamEventName = AIChatCanonicalStreamEventName | AIChatCompatibilityStreamEventName;
 
 export interface AIChatStreamEventBase {
   event: AIChatStreamEventName;
@@ -1141,6 +1321,15 @@ export interface AIChatRunPausedEvent extends AIChatStreamEventBase {
   approval?: AIChatApprovalRecord;
   pendingApprovals?: AIChatApprovalRecord[];
   reconnectState?: AIChatReconnectState;
+}
+
+/**
+ * The active run failed. Sent immediately before the terminal `error` event when the conversation has an
+ * active run to mark failed, so clients can update run state before the error is shown.
+ */
+export interface AIChatRunFailedEvent extends AIChatStreamEventBase {
+  event: 'runFailed';
+  run: AIChatRunState;
 }
 
 export interface AIChatRunResumedEvent extends AIChatStreamEventBase {
@@ -1174,11 +1363,25 @@ export interface AIChatRoutingStartedEvent extends AIChatStreamEventBase {
 export interface AIChatRoutingCompletedEvent extends AIChatStreamEventBase {
   event: 'routingCompleted';
   path: AIOrchestrationPath;
-  confidence: number;
+  /**
+   * @deprecated Numeric routing confidence is no longer emitted on the client lane
+   * (architecture decision 16 - visible verified grounding without numeric confidence).
+   * It remains on the persisted orchestration artifacts and the audit artifact.
+   */
+  confidence?: number;
   domains?: AIRouterDomainScore[];
   missingInputs: string[];
   reasonCode?: AIReasonCode;
   whyThisPath?: string;
+  /**
+   * Pre-routing latency readout. Present only when turn diagnostics are enabled (local and dev API hosts,
+   * or `AI_CHAT_TURN_DIAGNOSTICS=true`). Content-free.
+   */
+  diagnostics?: AIChatRoutingDiagnostics;
+  /**
+   * @deprecated No longer emitted on the client lane; kept for backwards compatibility with
+   * clients that still read it.
+   */
   analysisConfidence?: number;
   needsRetrieval?: boolean;
   selectedSkillPackIds?: AIChatSkillId[];
@@ -1208,22 +1411,51 @@ export interface AIChatProgressUpdateEvent extends AIChatStreamEventBase {
 export interface AIChatToolCallEvent extends AIChatStreamEventBase {
   event: 'toolCall';
   callId: string;
+  /** Customer-facing tool display name. */
   toolName: string;
+  /** Registered tool name (for example `environment_read`). Use it for state keys and tool-specific handling. */
+  canonicalToolName?: string;
   arguments: Record<string, unknown>;
 }
 
 export interface AIChatToolResultEvent extends AIChatStreamEventBase {
   event: 'toolResult';
   callId: string;
+  /** Customer-facing tool display name. */
   toolName: string;
+  /** Registered tool name (for example `environment_read`). Use it for state keys and tool-specific handling. */
+  canonicalToolName?: string;
   result: AIChatToolExecutionResult;
 }
 
 export interface AIChatToolErrorEvent extends AIChatStreamEventBase {
   event: 'toolError';
   callId: string;
+  /** Customer-facing tool display name. */
   toolName: string;
+  /** Registered tool name (for example `environment_read`). Use it for state keys and tool-specific handling. */
+  canonicalToolName?: string;
   error: AIChatToolExecutionError;
+}
+
+/** Where a guardrail decision was taken. */
+export type AIChatGuardrailStage = 'input' | 'toolResult' | 'output';
+
+/** What the guardrail did: let the content through, block the request, redact content, or replace the answer with a safe fallback. */
+export type AIChatGuardrailAction = 'allow' | 'block' | 'redact' | 'fallback';
+
+/**
+ * A guardrail changed the turn: an input was blocked, untrusted or unsafe content was withheld, or the
+ * answer was replaced with a fallback. `message` is customer-safe and never repeats the blocked content.
+ */
+export interface AIChatGuardrailTriggeredEvent extends AIChatStreamEventBase {
+  event: 'guardrailTriggered';
+  stage: AIChatGuardrailStage;
+  action: AIChatGuardrailAction;
+  /** Machine category, for example `prompt_injection`, `internal_state_disclosure` or `unsupported_mutation_claim`. */
+  category: string;
+  reasonCode?: string;
+  message: string;
 }
 
 export interface AIChatApprovalRequiredEvent extends AIChatStreamEventBase {
@@ -1253,9 +1485,59 @@ export interface AIChatMessageEvent extends AIChatStreamEventBase {
   delta: string;
 }
 
+/**
+ * Provisional answer text streamed while the model is still writing the answer.
+ *
+ * A draft is not authoritative: it has not been formatted, claim-verified or persisted, so clients render
+ * it as escaped plain text, visibly marked as a draft, and never parse it. Producers release only answer
+ * prose that has passed the output guardrail rules, never structured output or evidence handles. The first `message` delta or any
+ * terminal or pausing event (`runCompleted`, `runPaused`, `error`) supersedes it. Clients that do not
+ * recognize the event ignore it.
+ */
+export interface AIChatAnswerDraftEvent extends AIChatStreamEventBase {
+  event: 'answerDraft';
+  /** Plain-text fragment appended to the current draft. */
+  delta: string;
+}
+
+/**
+ * Why the current draft was discarded: the drafted text was preamble before a tool call (`toolCall`), the
+ * provider response failed before it completed (`error`), or the drafted text matched an output guardrail
+ * rule, so the final answer will be a guardrail fallback (`outputGuardrail`). Text matching the rule is
+ * never sent as a draft; the reset withdraws the prose drafted before it.
+ */
+export type AIChatAnswerDraftResetReason = 'toolCall' | 'error' | 'outputGuardrail';
+
+/** Discards the current answer draft. Later `answerDraft` deltas start a new draft. */
+export interface AIChatAnswerDraftResetEvent extends AIChatStreamEventBase {
+  event: 'answerDraftReset';
+  reason: AIChatAnswerDraftResetReason;
+}
+
 export interface AIChatCitationEvent extends AIChatStreamEventBase {
   event: 'citation';
   citation: AIChatCitation;
+}
+
+export interface AIChatWorkspaceArtifactStartedEvent extends AIChatStreamEventBase {
+  event: 'artifactStarted';
+  artifactId: string;
+  kind: AIChatWorkspaceArtifactKind;
+  dataMode: AIChatWorkspaceArtifactDataMode;
+  title: string;
+  placement: AIChatWorkspaceArtifactPlacement;
+}
+
+export interface AIChatWorkspaceArtifactCompletedEvent extends AIChatStreamEventBase {
+  event: 'artifactCompleted';
+  artifactId: string;
+  artifact: AIChatWorkspaceArtifact;
+}
+
+export interface AIChatWorkspaceArtifactFailedEvent extends AIChatStreamEventBase {
+  event: 'artifactFailed';
+  artifactId: string;
+  reasonCode: AIChatWorkspaceArtifactFailureReason;
 }
 
 export interface AIChatRunCompletedEvent extends AIChatStreamEventBase {
@@ -1264,13 +1546,59 @@ export interface AIChatRunCompletedEvent extends AIChatStreamEventBase {
   terminalSnapshot: AIChatTerminalSnapshot;
 }
 
+/**
+ * @deprecated Compatibility-only parser shape. New producers must emit
+ * AIChatRunCompletedEvent with its required terminalSnapshot.
+ */
 export interface AIChatDoneEvent extends AIChatStreamEventBase {
-  /**
-   * @deprecated Use `runCompleted`.
-   */
+  answerPresentation?: AIChatAnswerPresentationV1;
   event: 'done';
   run: AIChatRunState;
   terminalSnapshot: AIChatTerminalSnapshot;
+  responseId?: string;
+  answer?: string;
+  turnSnapshot?: AIChatTurnSnapshot;
+  finalSnapshot?: AIChatFinalSnapshot | null;
+  completionReason?: string;
+  structuredResponse?: StructuredAIResponse;
+  citations?: AIChatCitation[];
+  routing?: AIChatRoutingMetadata;
+  chatMode?: AIChatMode;
+  resolvedScope?: AIResolvedWorkspaceScope;
+  assistantProfileSummary?: AIChatAssistantProfileSummary;
+  toolPolicySummary?: AIChatToolPolicySummary;
+  sourcePolicySummary?: AIChatSourcePolicySummary;
+  queuedPrompt?: AIChatQueuedPromptState;
+  evidenceCoverage?: AIChatEvidenceCoverage;
+  grounding?: AIChatGroundingSummary;
+  reconnectState?: AIChatReconnectState;
+  degradedState?: AIChatDegradedState;
+  collaborationRun?: AIChatCollaborationRun;
+}
+
+/** Secret-free record of the provider failure behind a failed turn (status, provider code, bounded message, stage, route, elapsed). */
+export interface AIChatProviderErrorDiagnostics {
+  status?: number;
+  providerCode?: string;
+  message?: string;
+  stage?: string;
+  route?: string;
+  elapsedMs?: number;
+  requestId?: string;
+}
+
+/** The failure context a failed turn carries on its terminal `error` event (additive; also persisted with the turn). */
+export interface AIChatFailureContext {
+  stage?: string;
+  reasonCode?: string;
+  terminalOutcomeCode?: string;
+  completionReason?: string;
+  retryable?: boolean;
+  toolName?: string;
+  callId?: string;
+  errorCode?: string;
+  capturedAt?: string;
+  providerError?: AIChatProviderErrorDiagnostics;
 }
 
 export interface AIChatErrorEvent extends AIChatStreamEventBase {
@@ -1279,18 +1607,118 @@ export interface AIChatErrorEvent extends AIChatStreamEventBase {
   code: string;
   message: string;
   retryable: boolean;
+  /** Machine reason code for the failure (mirrors `code` when the failure has one). */
+  reasonCode?: string;
+  /** Diagnosable failure context: stage, route and the provider error behind it. */
+  failureContext?: AIChatFailureContext;
 }
 
 export interface AIChatPingEvent extends AIChatStreamEventBase {
   event: 'ping';
 }
 
-export type AIChatStreamEvent =
+/** Outcome of one provider model call. */
+export type AIChatModelCallStatus = 'ok' | 'error' | 'aborted' | 'incomplete' | 'interrupted';
+
+/**
+ * Content-free timing and token record for one provider model call in a turn. Times are milliseconds; start
+ * times are measured from request receipt.
+ */
+export interface AIChatModelCallRecord {
+  /** `guardrail`, `planner`, `specialist:<domain>`, `synthesis`, `synthesisRepair`, `critic`, `generic`, `default`, ... */
+  stage: string;
+  model?: string;
+  /** Reasoning effort requested by Spotto (`omitted` when none was sent). */
+  requestedEffort?: string;
+  /** Reasoning effort the provider reports it used. */
+  effectiveEffort?: string;
+  startedAtMs: number;
+  elapsedMs: number;
+  /** Time to provider response headers. */
+  headersMs?: number;
+  /** Time to the first output text delta (streamed calls). */
+  firstTextMs?: number;
+  /** Generic loop only: time from the previous boundary (loop start or previous call end, including tool execution) to `response.created`. */
+  beforeCreatedMs?: number;
+  /** Provider-reported processing time, when returned. */
+  providerProcessingMs?: number;
+  streamed: boolean;
+  status: AIChatModelCallStatus;
+  httpStatus?: number;
+  attempts?: number;
+  maxOutputTokens?: number;
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  reasoningTokens?: number;
+  providerRegion?: string;
+}
+
+/** Summed model-call counters for one stage or for the whole turn. */
+export interface AIChatLatencyTotals {
+  calls: number;
+  elapsedMs: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+}
+
+/** Content-free annotation value recorded on a turn's latency ledger (for example the routing decision or continuity mode). */
+export type AIChatLatencyAnnotationValue = string | number | boolean | string[];
+
+/**
+ * Content-free latency summary of one chat turn: phase marks, per-stage totals and per-call records. Carried
+ * by `turnDiagnostics` and persisted with the turn (`timings.latency` in the turn sidecar).
+ */
+export interface AIChatTurnLatencySummary {
+  /** Epoch milliseconds of request receipt. */
+  originEpochMs: number;
+  /** Milliseconds from request receipt to when the summary was taken. */
+  capturedAtMs: number;
+  /** First occurrence of each named phase or stream event, in milliseconds from request receipt (for example `runStarted`, `message`). */
+  marks: Record<string, number>;
+  /** Totals per stage; all `specialist:<domain>` calls are summed under `specialists`. */
+  stages: Record<string, AIChatLatencyTotals>;
+  totals: AIChatLatencyTotals;
+  modelCalls: AIChatModelCallRecord[];
+  /** Model calls not recorded because the per-turn record limit was reached. */
+  modelCallsTruncated?: number;
+  annotations?: Record<string, AIChatLatencyAnnotationValue>;
+}
+
+/** Pre-routing subset of the latency summary carried on `routingCompleted` when turn diagnostics are enabled. */
+export interface AIChatRoutingDiagnostics {
+  marks: Record<string, number>;
+  modelCalls: AIChatModelCallRecord[];
+  annotations?: Record<string, AIChatLatencyAnnotationValue>;
+}
+
+/** Turn latency summary plus the turn context needed to read it. */
+export interface AIChatTurnDiagnostics extends AIChatTurnLatencySummary {
+  /** Host name of the model provider endpoint (never a key or full URL). */
+  providerHost?: string;
+  routePath?: AIOrchestrationPath;
+  responseMode?: AIChatResolvedResponseMode;
+  chatMode?: AIChatMode;
+}
+
+/**
+ * Developer diagnostics for the turn, sent once immediately before the terminal event. Emitted only on local
+ * and dev API hosts, or when `AI_CHAT_TURN_DIAGNOSTICS=true`; production clients must not depend on it.
+ */
+export interface AIChatTurnDiagnosticsEvent extends AIChatStreamEventBase {
+  event: 'turnDiagnostics';
+  diagnostics: AIChatTurnDiagnostics;
+}
+
+export type AIChatCanonicalStreamEvent =
   | AIChatRunStartedEvent
   | AIChatRunStatusEvent
   | AIChatRunPausedEvent
   | AIChatRunResumedEvent
   | AIChatRunCompletedEvent
+  | AIChatRunFailedEvent
   | AIChatScopeResolvedEvent
   | AIChatPageSnapshotBuiltEvent
   | AIChatToolAffordanceBuiltEvent
@@ -1300,6 +1728,7 @@ export type AIChatStreamEvent =
   | AIChatPlanUpdatedEvent
   | AIChatCommentaryEvent
   | AIChatProgressUpdateEvent
+  | AIChatGuardrailTriggeredEvent
   | AIChatToolCallEvent
   | AIChatToolResultEvent
   | AIChatToolErrorEvent
@@ -1308,7 +1737,19 @@ export type AIChatStreamEvent =
   | AIChatFormatterStartedEvent
   | AIChatFormatterCompletedEvent
   | AIChatMessageEvent
+  | AIChatAnswerDraftEvent
+  | AIChatAnswerDraftResetEvent
   | AIChatCitationEvent
-  | AIChatDoneEvent
+  | AIChatWorkspaceArtifactStartedEvent
+  | AIChatWorkspaceArtifactCompletedEvent
+  | AIChatWorkspaceArtifactFailedEvent
   | AIChatErrorEvent
-  | AIChatPingEvent;
+  | AIChatPingEvent
+  | AIChatTurnDiagnosticsEvent;
+
+/**
+ * Includes the deprecated done event so clients can parse streams during the
+ * migration. Use AIChatCanonicalStreamEvent for producers and contract gates.
+ */
+export type AIChatStreamEvent = AIChatCanonicalStreamEvent | AIChatDoneEvent;
+export * from './environmentReview.js';

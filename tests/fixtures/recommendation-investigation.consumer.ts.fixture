@@ -1,0 +1,49 @@
+import type { CompanyContextSource } from '@spottoai/types-package';
+import {
+  isRecommendationInvestigationExecutionV1,
+  type RecommendationInvestigationResultProjectionV1,
+  type RecommendationInvestigationResultRefV1,
+  type RecommendationInvestigationResultV1,
+  type RecommendationInvestigationSetAsideGroupMembersPage,
+} from '@spottoai/types-package/recommendation-investigation';
+
+declare const incoming: unknown;
+if (isRecommendationInvestigationExecutionV1(incoming)) {
+  const scopeId: string = incoming.scope.providerScopeIds[0];
+  void scopeId;
+}
+const ref: RecommendationInvestigationResultRefV1 = { runId: 'run-a', resultRevision: 'revision-a' };
+const source: CompanyContextSource = {
+  kind: 'recommendation-investigation',
+  companyId: 'comp-a',
+  sourceId: ref.runId,
+  version: { kind: 'revision', revisionId: ref.resultRevision },
+  locator: { kind: 'case', caseId: 'case-a' },
+};
+// @ts-expect-error An investigation citation needs a case locator.
+const document: CompanyContextSource = { ...source, locator: { kind: 'document' } };
+declare const result: RecommendationInvestigationResultV1;
+// @ts-expect-error Stored cases include contributor metadata.
+const cases: RecommendationInvestigationResultProjectionV1['cases'] = result.cases;
+const groupMembers: RecommendationInvestigationSetAsideGroupMembersPage = {
+  ...ref,
+  schemaVersion: 1,
+  groupId: 'set-aside-a',
+  occurrences: [...result.cases[0].recommendations],
+  nextCursor: 'opaque-cursor',
+};
+const lastPage = {
+  ...ref,
+  schemaVersion: 1,
+  groupId: groupMembers.groupId,
+  occurrences: [],
+} satisfies RecommendationInvestigationSetAsideGroupMembersPage;
+// @ts-expect-error A recommendation ID alone cannot identify a member occurrence.
+const idsOnly: typeof groupMembers = { ...groupMembers, occurrences: ['recommendation-a'] };
+// @ts-expect-error Group member pages do not expose stored set-aside provenance.
+const withProvenance: typeof groupMembers = { ...groupMembers, occurrences: result.setAside };
+void document;
+void cases;
+void lastPage;
+void idsOnly;
+void withProvenance;

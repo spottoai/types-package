@@ -1,16 +1,26 @@
 import type {
+  GlobalAdminCoverage,
   GovernanceAccessArtifact,
+  GovernanceAccessGlobalAdminSection,
   GovernanceGraphArtifact,
   GovernanceReport,
+  TenantConditionalAccessPolicyDetail,
+  TenantConditionalAccessPolicyList,
+  TenantGovernanceAccessArtifact,
   TenantGovernanceGraphArtifact,
   TenantGovernanceReport,
+  TenantMfaEnforcementScenario,
+  TenantMfaPosture,
+  TenantMfaPostureArtifact,
 } from './governance';
 import {
   GOVERNANCE_ACCESS_SCHEMA_VERSION,
   GOVERNANCE_GRAPH_SCHEMA_VERSION,
   GOVERNANCE_REPORT_SCHEMA_VERSION,
+  TENANT_GOVERNANCE_ACCESS_SCHEMA_VERSION,
   TENANT_GOVERNANCE_GRAPH_SCHEMA_VERSION,
   TENANT_GOVERNANCE_REPORT_SCHEMA_VERSION,
+  TENANT_MFA_POSTURE_SCHEMA_VERSION,
 } from './governance';
 
 const governanceReport: GovernanceReport = {
@@ -421,6 +431,65 @@ const governanceGraph: GovernanceGraphArtifact = {
 void governanceReport;
 void governanceGraph;
 
+const globalAdminCoverage: GlobalAdminCoverage = {
+  roleDefinitions: { state: 'complete', source: 'microsoft-graph', requiredPermissions: ['RoleManagement.Read.Directory'] },
+  roleAssignmentScheduleInstances: {
+    state: 'complete',
+    source: 'microsoft-graph',
+    requiredPermissions: ['RoleAssignmentSchedule.Read.Directory'],
+  },
+  roleEligibilityScheduleInstances: {
+    state: 'complete',
+    source: 'microsoft-graph',
+    requiredPermissions: ['RoleEligibilitySchedule.Read.Directory'],
+  },
+  directoryAudits: { state: 'complete', source: 'microsoft-graph', requiredPermissions: ['AuditLog.Read.All'] },
+  users: { state: 'complete', source: 'governance', requiredPermissions: ['User.Read.All'] },
+  groups: { state: 'complete', source: 'governance', requiredPermissions: ['GroupMember.Read.All'] },
+  groupMemberships: { state: 'complete', source: 'governance', requiredPermissions: ['GroupMember.Read.All'] },
+  globalAdminResolution: { state: 'complete', source: 'derived' },
+  userRegistrationDetails: { state: 'complete', source: 'microsoft-graph', requiredPermissions: ['AuditLog.Read.All'] },
+  userSignInActivity: { state: 'complete', source: 'microsoft-graph', requiredPermissions: ['AuditLog.Read.All'] },
+};
+
+const governanceAccessGlobalAdmins: GovernanceAccessGlobalAdminSection = {
+  summary: {
+    totalPrincipals: 1,
+    directPrincipals: 1,
+    groupDerivedPrincipals: 0,
+    permanentPrincipals: 0,
+    eligiblePrincipals: 1,
+    activePrincipals: 1,
+    pimBackedPrincipals: 1,
+    unknownPrincipals: 0,
+  },
+  principals: [
+    {
+      principalId: 'global-admin-1',
+      principalType: 'user',
+      displayName: 'Global Admin',
+      userPrincipalName: 'global.admin@example.com',
+      mail: 'global.admin@example.com',
+      accountEnabled: true,
+      mfaStatus: 'mfa',
+      assignmentSource: 'direct',
+      assignmentModes: ['eligible', 'active'],
+      isPimBacked: true,
+      directAssignmentIds: ['role-assignment-schedule-1'],
+      sourceGroupIds: [],
+      eligibleAssignmentIds: ['role-eligibility-schedule-1'],
+      activeAssignmentIds: ['role-assignment-schedule-1'],
+      lastActivatedAt: '2026-05-13T00:00:00.000Z',
+      lastActivatedEvidence: 'roleAssignmentScheduleInstance',
+      lastSignInAt: '2026-05-12T00:00:00.000Z',
+      lastSignInEvidence: 'last-successful-sign-in',
+      coverage: globalAdminCoverage,
+    },
+  ],
+  coverage: globalAdminCoverage,
+  warnings: [],
+};
+
 const governanceAccessArtifact: GovernanceAccessArtifact = {
   schemaVersion: GOVERNANCE_ACCESS_SCHEMA_VERSION,
   generatedAt: '2026-05-13T00:00:00.000Z',
@@ -633,6 +702,7 @@ const governanceAccessArtifact: GovernanceAccessArtifact = {
       affects: ['effectiveAccess'],
     },
   ],
+  globalAdmins: governanceAccessGlobalAdmins,
   sourceMetadata: {
     tenantFiles: ['governance/principals.json.gz'],
     subscriptionFiles: ['governance/governance-raw.json.gz'],
@@ -641,6 +711,272 @@ const governanceAccessArtifact: GovernanceAccessArtifact = {
 };
 
 void governanceAccessArtifact;
+
+const tenantMfaPosture: TenantMfaPosture = {
+  generatedAt: '2026-08-25T00:00:00.000Z',
+  summary: {
+    assessmentState: 'partial',
+    activeUsers: 2,
+    mfaCapableUsers: 1,
+    notMfaCapableUsers: 0,
+    unknownRegistrationUsers: 1,
+    enforcementKnownUsers: 1,
+    enforcementUnknownUsers: 1,
+  },
+  tenantPolicy: {
+    securityDefaults: 'disabled',
+    conditionalAccess: {
+      enabledMfaPolicyCount: 1,
+      reportOnlyMfaPolicyCount: 1,
+      disabledMfaPolicyCount: 0,
+    },
+    authenticationMethodsPolicy: {
+      allowedMethods: ['microsoftAuthenticator', 'fido2'],
+    },
+    crossTenantAccess: {
+      defaultInboundMfaTrust: 'notAccepted',
+      partnerOverrideCount: 1,
+    },
+  },
+  users: [
+    {
+      userId: 'user-1',
+      displayName: 'Alex Morgan',
+      userPrincipalName: 'alex.morgan@example.com',
+      userType: 'member',
+      accountEnabled: true,
+      registration: {
+        status: 'capable',
+        isMfaRegistered: true,
+        isMfaCapable: true,
+        methodsRegistered: ['microsoftAuthenticatorPush'],
+        sourceUpdatedAt: '2026-08-24T12:00:00.000Z',
+      },
+      perUserMfa: {
+        state: 'enforced',
+      },
+      enforcement: [
+        {
+          scenario: { type: 'allResources' },
+          status: 'conditionallyEnforced',
+          mechanisms: ['conditionalAccess'],
+          policyIds: ['conditional-access-policy-1'],
+        },
+        {
+          scenario: {
+            type: 'application',
+            applicationId: 'application-1',
+            applicationDisplayName: 'Example SaaS application',
+          },
+          status: 'enforced',
+          mechanisms: ['conditionalAccess'],
+          policyIds: ['conditional-access-policy-1'],
+        },
+      ],
+      observedSignIns: {
+        status: 'mfaRequired',
+        lookbackDays: 30,
+        lastObservedAt: '2026-08-24T18:30:00.000Z',
+        mfaRequiredSignInCount: 4,
+        singleFactorSignInCount: 0,
+      },
+      licensing: {
+        status: 'licensed',
+        skuIds: ['entra-p1-sku-id'],
+        servicePlanIds: ['entra-p1-service-plan-id'],
+      },
+    },
+    {
+      userId: 'guest-1',
+      userType: 'guest',
+      accountEnabled: true,
+      registration: {
+        status: 'unknown',
+      },
+      enforcement: [
+        {
+          scenario: { type: 'azureManagement' },
+          status: 'unknown',
+          mechanisms: [],
+          reason: 'Guest home-tenant MFA registration is not visible in the resource tenant.',
+        },
+      ],
+      guestTrust: {
+        homeTenantMfaTrust: 'accepted',
+      },
+      licensing: {
+        status: 'notRequired',
+        reason: 'Guest access uses External ID billing evidence rather than a directly assigned Entra seat.',
+      },
+    },
+  ],
+  coverage: {
+    users: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['User.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    userRegistrationDetails: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['AuditLog.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+      maximumSourceLagHours: 36,
+    },
+    perUserMfa: {
+      state: 'complete',
+      source: 'microsoft-graph-beta',
+      requiredPermissions: ['Policy.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    securityDefaults: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['Policy.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    conditionalAccess: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['Policy.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    authenticationMethodsPolicy: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['Policy.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    crossTenantAccess: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['Policy.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    signIns: {
+      state: 'unavailable',
+      source: 'microsoft-graph',
+      reason: 'entra_premium_license_required',
+      requiredPermissions: ['AuditLog.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+    },
+    licensing: {
+      state: 'complete',
+      source: 'microsoft-graph',
+      requiredPermissions: ['LicenseAssignment.Read.All'],
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+  },
+  sources: [
+    {
+      source: 'microsoftGraph',
+      endpoint: '/v1.0/reports/authenticationMethods/userRegistrationDetails',
+      state: 'complete',
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    {
+      source: 'microsoftGraph',
+      endpoint: '/beta/users/{id}/authentication/requirements',
+      state: 'complete',
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+      lastSuccessfulAt: '2026-08-25T00:00:00.000Z',
+    },
+    {
+      source: 'microsoftGraph',
+      endpoint: '/v1.0/auditLogs/signIns',
+      state: 'unavailable',
+      reason: 'entra_premium_license_required',
+      lastAttemptedAt: '2026-08-25T00:00:00.000Z',
+    },
+  ],
+};
+
+const tenantMfaPostureArtifact: TenantMfaPostureArtifact = {
+  ...tenantMfaPosture,
+  schemaVersion: TENANT_MFA_POSTURE_SCHEMA_VERSION,
+  tenantId: 'tenant-1',
+};
+
+void tenantMfaPostureArtifact;
+
+const tenantGovernanceAccessArtifact: TenantGovernanceAccessArtifact = {
+  schemaVersion: TENANT_GOVERNANCE_ACCESS_SCHEMA_VERSION,
+  generatedAt: '2026-05-13T00:00:00.000Z',
+  scope: {
+    tenantId: 'tenant-1',
+  },
+  globalAdmins: governanceAccessGlobalAdmins,
+  sourceMetadata: {
+    tenantFiles: ['governance/principals.json.gz'],
+    graphEndpoints: ['https://graph.microsoft.com/v1.0/roleManagement/directory/roleDefinitions'],
+  },
+};
+
+void tenantGovernanceAccessArtifact;
+
+const tenantGovernanceAccessArtifactWithMfa: TenantGovernanceAccessArtifact = {
+  ...tenantGovernanceAccessArtifact,
+  mfaPosture: tenantMfaPosture,
+};
+
+void tenantGovernanceAccessArtifactWithMfa;
+
+const conditionalAccess: TenantConditionalAccessPolicyList = {
+  generatedAt: '2026-11-24T00:00:00.000Z',
+  coverage: { state: 'complete', source: 'microsoft-graph', requiredPermissions: ['Policy.Read.All'] },
+  policies: [
+    {
+      id: 'policy-1',
+      displayName: 'Require MFA for administrators',
+      state: 'enabledForReportingButNotEnforced',
+      scope: { users: 'selected', resources: 'all', hasExclusions: true },
+      modifiedDateTime: '2026-11-23T00:00:00.000Z',
+    },
+  ],
+};
+
+const tenantGovernanceAccessArtifactWithPolicies: TenantGovernanceAccessArtifact = {
+  ...tenantGovernanceAccessArtifactWithMfa,
+  conditionalAccess,
+};
+
+const conditionalAccessDetail: TenantConditionalAccessPolicyDetail = {
+  scope: tenantGovernanceAccessArtifact.scope,
+  generatedAt: conditionalAccess.generatedAt,
+  policy: {
+    ...conditionalAccess.policies[0],
+    conditions: {
+      users: { includeRoles: ['role-1'], excludeGroups: ['group-1'] },
+      applications: { includeApplications: ['All'] },
+    },
+    grantControls: { operator: 'AND', builtInControls: ['mfa'] },
+    sessionControls: null,
+  },
+};
+
+const emptyConditionalAccess: TenantConditionalAccessPolicyList = { ...conditionalAccess, policies: [] };
+const unavailableConditionalAccess: TenantConditionalAccessPolicyList = {
+  generatedAt: conditionalAccess.generatedAt,
+  coverage: { state: 'unavailable', source: 'microsoft-graph', reason: 'graph_permission_unavailable' },
+};
+
+// @ts-expect-error Inaccessible evidence cannot certify an empty policy inventory.
+const emptyUnavailableConditionalAccess: TenantConditionalAccessPolicyList = { ...unavailableConditionalAccess, policies: [] };
+
+void tenantGovernanceAccessArtifactWithPolicies;
+void conditionalAccessDetail;
+void emptyConditionalAccess;
+void emptyUnavailableConditionalAccess;
 
 const tenantGovernanceReport: TenantGovernanceReport = {
   schemaVersion: TENANT_GOVERNANCE_REPORT_SCHEMA_VERSION,
@@ -1020,6 +1356,48 @@ const invalidTenantScopeRollup: TenantGovernanceReport = {
   },
 };
 
+const invalidTenantMfaSchemaVersion: TenantMfaPostureArtifact = {
+  ...tenantMfaPostureArtifact,
+  // @ts-expect-error tenant MFA posture schema version must match the published contract.
+  schemaVersion: '2026-08-25.tenant-mfa-posture-v2',
+};
+
+const invalidTenantMfaRegistrationStatus: TenantMfaPostureArtifact = {
+  ...tenantMfaPostureArtifact,
+  users: [
+    {
+      ...tenantMfaPostureArtifact.users[0],
+      registration: {
+        ...tenantMfaPostureArtifact.users[0].registration,
+        // @ts-expect-error MFA registration uses readiness states rather than an enabled boolean state.
+        status: 'enabled',
+      },
+    },
+  ],
+};
+
+const invalidTenantMfaPerUserState: TenantMfaPostureArtifact = {
+  ...tenantMfaPostureArtifact,
+  users: [
+    {
+      ...tenantMfaPostureArtifact.users[0],
+      perUserMfa: {
+        // @ts-expect-error per-user MFA state uses the Microsoft Graph state vocabulary.
+        state: 'required',
+      },
+    },
+  ],
+};
+
+// @ts-expect-error an application enforcement scenario requires the target application ID.
+const invalidTenantMfaApplicationScenario: TenantMfaEnforcementScenario = {
+  type: 'application',
+};
+
 void invalidTenantReportSchemaVersion;
 void invalidTenantGraphNodeType;
 void invalidTenantScopeRollup;
+void invalidTenantMfaSchemaVersion;
+void invalidTenantMfaRegistrationStatus;
+void invalidTenantMfaPerUserState;
+void invalidTenantMfaApplicationScenario;

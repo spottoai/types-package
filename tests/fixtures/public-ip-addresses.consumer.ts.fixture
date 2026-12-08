@@ -1,0 +1,342 @@
+import {
+  PUBLIC_IP_ADDRESSES_SCHEMA_VERSION,
+  PUBLIC_IP_ADDRESSES_PORTAL_FILE,
+  type PublicIpAddressesReport,
+  type PublicIpAddressesExposure,
+  type PublicIpAddressesCoverage,
+  type PublicIpAddressesRemediationOption,
+  type PublicIpAddressesSecurityGroupRuleMetadata,
+  type PublicIpAddressesConnectivity,
+  type PublicIpAddressesResourceReference,
+  type PublicIpAddressesTrafficPath,
+  type PublicIpAddressesTrafficPathDestination,
+  type PublicIpAddressesWorkload,
+  type PerimeterServiceClassification,
+  type PublicIpAddressesNetworkAccessEvaluation,
+  type PublicIpAddressesPacketPartition,
+  isPerimeterServiceClassification,
+  isPublicIpAddressesNetworkAccessEvaluation,
+  PUBLIC_IP_ADDRESSES_NETWORK_ACCESS_LIMITS,
+  type PublicIpAddressesGatewayRouteEvaluation,
+  type PublicIpAddressesGatewayForwarding,
+  type PublicIpAddressesWafAssessment,
+  isPublicIpAddressesGatewayRouteEvaluation,
+  isPublicIpAddressesWafAssessment,
+  PUBLIC_IP_ADDRESSES_GATEWAY_ROUTE_LIMITS,
+} from '@spottoai/types-package';
+
+const serviceHint: PerimeterServiceClassification = {
+  id: 'https',
+  label: 'HTTPS',
+  category: 'web',
+  basis: 'port',
+  protocol: 'tcp',
+  frontendPortRanges: [{ value: '443', from: 443, to: 443 }],
+  backendPortRanges: [{ value: '8443', from: 8443, to: 8443 }],
+};
+const networkEvidence: PublicIpAddressesNetworkAccessEvaluation = {
+  verdict: 'unverified',
+  assessedAt: '2026-10-19T00:00:00.000Z',
+  freshness: 'unknown',
+  exhaustive: false,
+  coverage: { status: 'unavailable', sources: [], issues: [] },
+  partitions: [],
+  incompleteReasons: ['not_collected'],
+  omitted: { partitions: 0, sources: 0 },
+};
+const optionalService: Pick<PublicIpAddressesExposure, 'service'> = {};
+const optionalNetwork: Pick<PublicIpAddressesTrafficPath, 'networkAccess'> = {};
+const optionalGateway: Pick<PublicIpAddressesTrafficPath, 'gatewayRoute'> = {};
+const gatewayGuard: (value: unknown) => value is PublicIpAddressesGatewayRouteEvaluation = isPublicIpAddressesGatewayRouteEvaluation;
+const wafGuard: (value: unknown) => value is PublicIpAddressesWafAssessment = isPublicIpAddressesWafAssessment;
+const gatewayLimit: 3 = PUBLIC_IP_ADDRESSES_GATEWAY_ROUTE_LIMITS.associations;
+const gatewayForwarding: PublicIpAddressesGatewayForwarding = {
+  kind: 'unresolved', pool: null, settings: null, target: null, sourceIds: [], reason: 'not_collected',
+};
+// @ts-expect-error a redirect target cannot assert a detached workload.
+const invalidGatewayForwarding: PublicIpAddressesGatewayForwarding = { kind: 'detached_nic' };
+void [optionalGateway, gatewayGuard, wafGuard, gatewayLimit, gatewayForwarding, invalidGatewayForwarding];
+const extensionGuard: (value: unknown) => value is PublicIpAddressesNetworkAccessEvaluation = isPublicIpAddressesNetworkAccessEvaluation;
+const serviceGuard: (value: unknown) => value is PerimeterServiceClassification = isPerimeterServiceClassification;
+const networkLimit: 64 = PUBLIC_IP_ADDRESSES_NETWORK_ACCESS_LIMITS.partitions;
+// @ts-expect-error network-filter verdicts cannot claim successful connections.
+const invalidFiltering: PublicIpAddressesNetworkAccessEvaluation = { ...networkEvidence, verdict: 'reachable' };
+// @ts-expect-error incomplete evidence cannot carry a known packet verdict.
+const invalidPartition: PublicIpAddressesPacketPartition = { complete: false, verdict: 'allowed' };
+void [serviceHint, networkEvidence, optionalService, optionalNetwork, extensionGuard, serviceGuard, networkLimit, invalidFiltering, invalidPartition];
+
+const schemaVersion: '2026-05-02.public-ip-addresses-v1' = PUBLIC_IP_ADDRESSES_SCHEMA_VERSION;
+const portalFile: 'public-ip-addresses.json' = PUBLIC_IP_ADDRESSES_PORTAL_FILE;
+
+// Legacy Azure payloads may omit the optional schema, coverage and database count.
+const legacyAzureReport: PublicIpAddressesReport = {
+  subscription: { subscriptionId: 'azure-subscription', displayName: 'Azure production' },
+  timestamp: '2026-10-04T00:00:00.000Z',
+  summary: {
+    total: 0,
+    assigned: 0,
+    unassigned: 0,
+    dynamicUnassigned: 0,
+    basicSku: 0,
+    exposedRdp: 0,
+    exposedSsh: 0,
+    exposedHttps: 0,
+    byService: {},
+    byConcern: {},
+    byLocation: {},
+    byPrefix: {},
+  },
+  items: [],
+};
+const legacyAzureExposure: PublicIpAddressesExposure = {
+  kind: 'ssh',
+  evidenceSource: 'nsg_rule',
+  evidence: 'Azure NSG ingress',
+  confidence: 'high',
+  nsgRule: {
+    networkSecurityGroupId: '/subscriptions/azure-subscription/resourceGroups/network/providers/Microsoft.Network/networkSecurityGroups/admin',
+    priority: 100,
+  },
+};
+const legacyAzureRemediation: PublicIpAddressesRemediationOption = {
+  kind: 'azure_bastion',
+  label: 'Use Azure Bastion',
+  summary: 'Use private VM administration.',
+  suitability: 'conditional',
+};
+
+const nativeRule: PublicIpAddressesSecurityGroupRuleMetadata = {
+  id: 'sgr-0123456789abcdef0',
+  name: 'database-access',
+  groupId: 'sg-0123456789abcdef0',
+  groupName: 'database',
+  direction: 'inbound',
+  access: 'allow',
+  sourceAddressPrefixes: ['0.0.0.0/0'],
+  destinationPortRanges: ['5432'],
+  protocol: 'tcp',
+  description: 'PostgreSQL ingress',
+};
+const awsCoverage: PublicIpAddressesCoverage = {
+  status: 'partial',
+  sources: [{ family: 'security-group', location: 'ap-southeast-2', status: 'missing', reason: 'Collection was denied.' }],
+  issues: [
+    {
+      code: 'attached_security_group_missing',
+      message: 'Exposure is unknown.',
+      resourceId: 'arn:aws:rds:ap-southeast-2:123456789012:db:production',
+      family: 'security-group',
+      location: 'ap-southeast-2',
+    },
+  ],
+};
+const awsRemediations: PublicIpAddressesRemediationOption[] = [
+  { kind: 'restrict_ingress_allowlist', label: 'Restrict ingress', summary: 'Use approved sources.', suitability: 'recommended' },
+  { kind: 'private_session_access', label: 'Use Session Manager', summary: 'Use private session access.', suitability: 'conditional' },
+  { kind: 'front_with_waf', label: 'Use AWS WAF', summary: 'Protect supported web frontends.', suitability: 'conditional' },
+];
+const awsListener: PublicIpAddressesExposure = {
+  kind: 'https',
+  evidenceSource: 'lb_listener',
+  evidence: 'TLS listener on TCP/443',
+  confidence: 'medium',
+  effectiveReachability: 'possible',
+};
+const awsReport: PublicIpAddressesReport = {
+  ...legacyAzureReport,
+  schemaVersion,
+  subscription: { subscriptionId: '123456789012', displayName: 'AWS production' },
+  coverage: awsCoverage,
+  summary: {
+    ...legacyAzureReport.summary,
+    total: 1,
+    assigned: 1,
+    exposedDatabase: 1,
+    byService: { database: 1 },
+    byConcern: { database_exposed: 1 },
+  },
+  items: [
+    {
+      id: 'arn:aws:rds:ap-southeast-2:123456789012:db:production',
+      name: 'production',
+      resourceGroup: null,
+      location: 'ap-southeast-2',
+      sku: { name: null, tier: null },
+      zones: [],
+      allocationMethod: null,
+      ipVersion: null,
+      ipAddress: null,
+      fqdn: 'production.example.rds.amazonaws.com',
+      use: 'assigned',
+      assignment: {
+        via: 'direct_ip_configuration',
+        resourceId: 'arn:aws:rds:ap-southeast-2:123456789012:db:production',
+        resourceName: 'production',
+        resourceType: 'AWS::RDS::DBInstance',
+        parentResourceId: null,
+        parentResourceName: null,
+        parentResourceType: null,
+        evidence: ['rds:PubliclyAccessible'],
+      },
+      associatedResource: 'production',
+      associatedResourceType: 'AWS::RDS::DBInstance',
+      associatedService: 'database',
+      prefix: null,
+      exposures: [
+        {
+          kind: 'database',
+          evidenceSource: 'security_group_rule',
+          evidence: 'TCP/5432 from a public source',
+          confidence: 'medium',
+          effectiveReachability: 'possible',
+          securityGroupRule: nativeRule,
+        },
+      ],
+      concerns: ['database_exposed'],
+      remediationOptions: awsRemediations,
+      tags: {},
+    },
+  ],
+};
+const invalidNativeRule: PublicIpAddressesSecurityGroupRuleMetadata = {
+  // @ts-expect-error native security-group metadata does not accept Azure NSG fields.
+  networkSecurityGroupId: 'sg-0123456789abcdef0',
+};
+const invalidCoverage: PublicIpAddressesCoverage = {
+  // @ts-expect-error collection coverage uses the shared completeness vocabulary.
+  status: 'healthy',
+  sources: [],
+  issues: [],
+};
+
+void [
+  portalFile,
+  legacyAzureReport,
+  legacyAzureExposure,
+  legacyAzureRemediation,
+  nativeRule,
+  awsCoverage,
+  awsRemediations,
+  awsListener,
+  awsReport,
+  invalidNativeRule,
+  invalidCoverage,
+];
+
+const kafkaExposure: PublicIpAddressesExposure = {
+  kind: 'kafka',
+  evidenceSource: 'security_group_rule',
+  evidence: 'Public bootstrap broker with TCP/9194 ingress.',
+  confidence: 'medium',
+  sourceKind: 'restricted_public',
+  sourcePrefixes: ['203.0.113.10/32'],
+  destinationPortRanges: [{ value: '9194', from: 9194, to: 9194 }],
+  protocol: 'tcp',
+  effectiveReachability: 'possible',
+  securityGroupRule: { ...nativeRule, destinationPortRanges: ['9194'] },
+};
+const otherExposure: PublicIpAddressesExposure = {
+  kind: 'other',
+  evidenceSource: 'lb_listener',
+  evidence: 'Captured UDP listener on port 7777; route evidence is unknown.',
+  confidence: 'medium',
+  sourceKind: 'unknown',
+  destinationPortRanges: [{ value: '7777', from: 7777, to: 7777 }],
+  protocol: 'udp',
+  effectiveReachability: 'unknown',
+};
+const brokerReport: PublicIpAddressesReport = {
+  ...awsReport,
+  summary: { ...awsReport.summary, exposedKafka: 1, exposedOther: 1 },
+  items: [
+    {
+      ...awsReport.items[0],
+      associatedService: 'message_broker',
+      exposures: [kafkaExposure, otherExposure],
+      concerns: ['kafka_exposed', 'other_exposed'],
+    },
+  ],
+};
+const omittedNewCounts: Pick<PublicIpAddressesReport['summary'], 'exposedKafka' | 'exposedOther'> = {};
+const invalidExposureKind: PublicIpAddressesExposure = {
+  ...kafkaExposure,
+  // @ts-expect-error product names are not shared exposure classifications.
+  kind: 'mqtt',
+};
+const invalidPort: PublicIpAddressesExposure = {
+  ...otherExposure,
+  // @ts-expect-error native listener ports remain numeric in the shared report.
+  destinationPortRanges: [{ value: '7777', from: '7777', to: 7777 }],
+};
+const invalidReachability: PublicIpAddressesExposure = {
+  ...kafkaExposure,
+  // @ts-expect-error captured source evidence does not admit a confirmed value.
+  effectiveReachability: 'confirmed',
+};
+// @ts-expect-error use the provider-neutral message_broker classification.
+const invalidBrokerService: PublicIpAddressesReport['items'][number]['associatedService'] = 'msk';
+const invalidConcern: PublicIpAddressesReport['items'][number]['concerns'] = [
+  // @ts-expect-error provider product names are not concern classifications.
+  'msk_exposed',
+];
+const invalidCount: typeof omittedNewCounts = {
+  // @ts-expect-error exposure counts are numbers.
+  exposedOther: '1',
+};
+void [brokerReport, omittedNewCounts, invalidExposureKind, invalidPort, invalidReachability, invalidBrokerService, invalidConcern, invalidCount];
+
+// The published root must expose the new types while legacy Azure/AWS reports still compile.
+const nic: PublicIpAddressesResourceReference = { id: 'native-nic-id', name: 'nic', type: 'microsoft.network/networkinterfaces' };
+const workload: PublicIpAddressesWorkload = {
+  resource: { id: 'native-workload-id', name: 'vm', type: 'microsoft.compute/virtualmachines' },
+  powerState: 'deallocated',
+  powerStateObservedAt: '2026-10-14T00:00:00.000Z',
+  powerStateSource: 'azure_resource_graph',
+};
+const destinations: PublicIpAddressesTrafficPathDestination[] = [
+  { status: 'workload', workload },
+  { status: 'detached_nic', networkInterface: nic, reason: 'Complete inventory proves no workload attachment.' },
+  { status: 'no_backend', reason: 'The rule has no configured target.' },
+  { status: 'unresolved', referencedResource: nic, reason: 'Collection unavailable.' },
+];
+const path: PublicIpAddressesTrafficPath = {
+  id: 'rule:target',
+  rule: null,
+  hops: [{ id: 'native-load-balancer-id', name: 'lb', type: 'microsoft.network/loadbalancers' }, nic, workload.resource],
+  frontendPortRanges: [{ value: '52565', from: 52565, to: 52565 }],
+  backendPortRanges: [{ value: '3389', from: 3389, to: 3389 }],
+  protocol: 'tcp',
+  observedAt: '2026-10-14T00:00:00.000Z',
+  evidence: ['native forwarding and attachment observations'],
+  destination: destinations[0],
+};
+const connectivity: PublicIpAddressesConnectivity = {
+  assessedAt: '2026-10-14T00:05:00.000Z',
+  freshness: 'unknown',
+  coverage: { status: 'partial', sources: [], issues: [] },
+  paths: destinations.map((destination, index) => ({
+    ...path,
+    id: `path:${index}`,
+    hops: path.hops.slice(0, destination.status === 'workload' ? 3 : destination.status === 'detached_nic' ? 2 : 1),
+    destination,
+  })),
+};
+const extendedReport: PublicIpAddressesReport = {
+  ...awsReport,
+  items: [
+    {
+      ...awsReport.items[0],
+      connectivity,
+      exposures: [{ ...awsListener, trafficPathIds: ['path:0'] }],
+      remediationOptions: [
+        { kind: 'remove_unused_network_resources', label: 'Review cleanup', summary: 'Review before removal.', suitability: 'conditional' },
+      ],
+    },
+  ],
+};
+const legacyConnectivityFields: Pick<PublicIpAddressesReport['items'][number], 'connectivity'> = {};
+// @ts-expect-error unresolved evidence cannot masquerade as a resolved workload without state.
+const invalidDestination: PublicIpAddressesTrafficPathDestination = { status: 'workload' };
+// @ts-expect-error a no-backend destination cannot contain a workload.
+const conflictingDestination: PublicIpAddressesTrafficPathDestination = { status: 'no_backend', reason: 'None.', workload };
+void [extendedReport, legacyConnectivityFields, invalidDestination, conflictingDestination];

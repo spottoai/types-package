@@ -114,9 +114,20 @@ export interface RecommendationHistory {
 export interface Comment {
     id: string;
     userId: string;
-    userName: string;
+    userName?: string;
     userAvatar?: string;
     content: string;
     createdAt: string;
+    mentions?: CommentMention[];
+    notificationContext?: CommentNotificationContext;
+}
+export interface CommentMention {
+    userId: string;
+    displayName: string;
+}
+export interface CommentNotificationContext {
+    title: string;
+    summary?: string;
+    affectedResources?: string;
 }
 //# sourceMappingURL=recommendationState.d.ts.map

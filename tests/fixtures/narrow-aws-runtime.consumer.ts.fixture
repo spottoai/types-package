@@ -1,0 +1,36 @@
+import {
+  RESOURCE_GRAPH_LOGICAL_NAME,
+  validateAwsResourceGraphArtifact,
+  type AwsResourceGraphArtifact,
+  type ResourceFamilyId,
+  type ResourceGraphNode,
+} from '@spottoai/types-package/aws/relationships';
+import {
+  validateAwsPortalOrganizationCommitmentsPlanningArtifact,
+  validateAwsCommitmentsPlanningViewIdentity,
+  validateAwsOrganizationCommitmentsRefreshAcceptedResponse,
+  validateAwsOrganizationCommitmentsRefreshStatusResponse,
+  validateAwsOrganizationCommitmentsScopeListResponse,
+  type AwsCommitmentsPlanningView,
+  type AwsOrganizationCommitmentsPlanningView,
+  type AwsPortalOrganizationCommitmentsPlanningArtifact,
+} from '@spottoai/types-package/aws/commitments-planning';
+
+const commitmentsViewValidator: (value: unknown, expectedAccountId?: string) => asserts value is AwsCommitmentsPlanningView =
+  validateAwsCommitmentsPlanningViewIdentity;
+
+void [
+  validateAwsResourceGraphArtifact,
+  RESOURCE_GRAPH_LOGICAL_NAME,
+  commitmentsViewValidator,
+  validateAwsPortalOrganizationCommitmentsPlanningArtifact,
+  validateAwsOrganizationCommitmentsRefreshAcceptedResponse,
+  validateAwsOrganizationCommitmentsRefreshStatusResponse,
+  validateAwsOrganizationCommitmentsScopeListResponse,
+];
+
+void (undefined as unknown as AwsResourceGraphArtifact);
+void (undefined as unknown as ResourceGraphNode);
+void (undefined as unknown as ResourceFamilyId);
+void (undefined as unknown as AwsOrganizationCommitmentsPlanningView);
+void (undefined as unknown as AwsPortalOrganizationCommitmentsPlanningArtifact);

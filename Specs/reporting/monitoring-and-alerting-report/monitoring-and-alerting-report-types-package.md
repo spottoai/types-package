@@ -1,0 +1,339 @@
+# Monitoring and alerting report contracts
+
+Type: repo
+Status: living
+Owner: Product and Platform
+Last updated: 2026-12-05
+Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
+
+The package defines version-one monitoring report evidence and the matching
+authorized response. It exports their dependency-free validators for engine,
+API and reporting consumers. The first supported scope is an Azure
+subscription.
+
+## Evidence and response
+
+- `MonitoringReportEvidence` binds a company's subscription report to an
+  immutable artifact generation and requested UTC window. Supply the
+  independently verified binding to `isMonitoringReportEvidence` on
+  storage reads. The guard verifies shape and identity against that binding.
+- `MonitoringReportResponse` returns a bounded batch of authorized
+  subscriptions over one UTC window. Each available result carries its
+  generation and report data. An unavailable result carries a reason.
+  Verify company and subscription authority before assembly and before
+  serving referenced evidence.
+- Source coverage varies independently from rule inventory, configuration,
+  telemetry and routing. An inventory-only record can have a measured count
+  with definition detail absent. Rule matches, verified gaps, unverified
+  conditions, configured paths and verified delivery have distinct fields.
+  The response can carry authorized channel types, an owner, support hours,
+  a detection objective and an opaque runbook reference. Evidence references
+  stay scoped to the subscription result.
+- A complete history observation covers the requested window. Fire counts
+  reconcile by UTC date and severity. Report ungrouped fires explicitly when
+  a rule or target is unresolved. Partial and stale observations carry their
+  bounds and the reason for the limitation. The historical disabled state
+  and other unobserved states carry only their status. Unknown active-condition,
+  response and suppression counts are optional.
+- Monetary values distinguish historically billed spend from standalone
+  scenario estimates. Available figures carry basis, provenance, currency,
+  period and minor-unit scale. Scenarios carry a range and precise meter
+  rates, quantities and observation time. Unavailable amounts carry a reason.
+
+## Filterable monitoring detail
+
+The optional companion uses its own version 1 index and pages. The existing
+summary and response wire shapes also support generations without the companion.
+`MonitoringReportDetailIndex` and `MonitoringReportDetailPage` bind the company,
+subscription, immutable run and exact requested UTC window to the summary.
+The reader validates the index against the authorized summary, then validates
+each requested page against the index from the same completed run. Storage paths,
+manifest membership, access checks, bounded decoding and public API
+projection belong to the producer and readers. An index or page is limited to
+1 MiB decoded JSON. Each section can declare up to 128 pages of up to 500 rows.
+Array position in the index is the zero-based page number. Only nonempty pages
+are declared.
+
+- Findings contain one compact row per assessed condition and target with the
+  criticality, environment, rule outcome, routing state and delivery evidence
+  needed to recompute filtered coverage. The exact omitted count and the sum of
+  published page row counts reconcile to the full assessed finding count.
+  Condition and target IDs match the summary and inventory.
+- Activity pages partition the observed firings by rule, reported target,
+  affected resource when verified, UTC day, severity and caller. Each firing
+  contributes to one bucket. Environment comes from the evidenced workload in
+  that scan. Workspace classification alone leaves the firing environment unknown.
+  Each bucket records its first and last firing and the known-duration and
+  short-lived counts. The index states the duration threshold in seconds. Use
+  the known-duration count as the denominator for short-lived firings.
+- Reported targets preserve the target Azure included, such as the workspace.
+  A firing target may carry a display-safe `target.label` of up to 200 characters,
+  using the same plain-text rules as summary labels. The publisher may derive a
+  role assignment label from its authorized parent scope when the alert supplies
+  that scope. Keep raw provider paths and caller identities out of labels.
+  Grouping and filters use the target kind and opaque ID. Older pages may omit
+  labels. Adopt the updated API and Portal validators before emitting labels.
+  An affected resource uses the same opaque target ID as report inventory.
+  The source evidence must substantiate this attribution. The caller field
+  distinguishes user, service principal, managed identity, unclassified when the
+  event is available but its identity type cannot be established, unknown when
+  the caller evidence is unavailable and not applicable for other signals.
+  Callers can carry a kind alone. Readers also accept legacy keyed pseudonyms.
+  Original events and caller details stay in protected activity sources. An
+  identity kind alone provides no deployment evidence.
+- Observed activity distinguishes source coverage, firings with no resolved rule
+  or reported target, and exact firings omitted by the publication budget.
+  Declared page firing counts plus these two exclusions reconcile to the observed
+  summary total. Unobserved activity carries its state only. The producer writes
+  each bucket and finding key at most once across the section. Readers treat a
+  partially loaded section or production omissions as incomplete for filtered
+  denominators. Findings still carry unverified assessment outcomes when source
+  evidence is incomplete.
+
+The shared guards validate wire shapes, scan bindings, page receipts, count
+reconciliation and within-page uniqueness. The package exports the contracts
+and guards. Engine emission and API and Portal adoption require consumer changes.
+
+## Conditions, map, rule inventory and open alerts
+
+These optional version-one sections support the
+[monitoring map](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md#monitoring-map-and-current-state)
+and are designed in the
+[Azure solution](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report-azure.md#monitoring-map-rule-inventory-and-open-alerts).
+
+- `conditions`: one row per assessed baseline condition. Each row carries
+  the condition ID, title, rule family, the resource types or subscription
+  it applies to, what it detects, why it matters, default criticality and
+  severity, an optional recommended signal and its catalogue reference
+  within the report's baseline version. The recommended signal uses the
+  same display-safe summary as collected rules. Metric criteria can carry
+  Azure's greater-or-less dynamic comparison. Activity Log signals can
+  carry a Service Health incident type filter alongside the category.
+  When the list is complete,
+  every finding, matched condition and setting comparison resolves to a row.
+  The catalogue reference is an ID, not a URL.
+- `rules`: bounded rows with stable ID, display name, family, enabled
+  state, severity, a structured signal summary, resolved target references
+  or a scope description, action group references, matched condition IDs
+  and fired and open counts. A structured setting comparison replaces
+  sentence parsing for variance. Metric summaries carry bounded criteria
+  and their dimension filters. Publish only display-safe filter values and
+  count withheld values as omitted. Log criteria can carry the aggregation,
+  measure column, comparison, threshold, failing periods and dimension names
+  with value counts. Metric and log rule definitions can carry resolution
+  behavior, and log rules can carry the configured notification mute duration.
+  An enabled rule with a collected definition may include bounded `qualityFindings`.
+  Each finding names the review and carries its baseline comparison reference,
+  timing, query criterion count, configured route, related rule IDs or measured
+  firing counts as applicable. The list contains review candidates. Query text,
+  private detection fingerprints and receiver identities stay out of the report.
+  Query text, log dimension values, author notes and raw receiver values
+  stay in their protected sources.
+- `openAlerts`: bounded rows with instance and rule references, target,
+  severity, and start and last-change times. A row needs a firing condition
+  or a new or acknowledged response. Condition, response and
+  statefulness are independent. Resolved conditions can still await
+  acknowledgement, and a closed response can still have a firing condition.
+  Unknown statefulness leaves ongoing status unverified. The scan list shares
+  its alert observation with activity, including the window, timestamp and
+  generation ID.
+- `topology`: bounded nodes and edges. Node kinds cover the subscription,
+  resources, groups of one resource type with the same evidence-qualified
+  path, telemetry components,
+  workspaces, data collection rules, other diagnostic destinations, rules
+  and action groups. Edge kinds are `sends-telemetry`, `sends-logs`,
+  `collected-by`, `stores-in`, `watches`, `queries` and `notifies`. Each edge
+  carries `configured`, `observed` or `inferred` evidence and a source
+  reference. One path can have both configured and observed evidence.
+  Edges reference node IDs within the same result. Group members reuse
+  their individual target IDs and carry retained and omitted counts. The
+  Portal can expand those retained members using the shared path. A
+  platform signal with no rule is distinct from missing telemetry. Machine
+  and machine-group nodes can carry `monitoringAgent`: the Azure Monitor
+  agent, the retired Log Analytics agent, both, or none. It requires observed
+  `data-collection-associations` evidence; absence means the extensions were
+  not read.
+- `externalTopologyScopes` binds resolved external nodes to their owning
+  subscriptions in stored evidence. The API checks access under the same
+  company before exposing external details or conclusions derived from
+  them. An unauthorized action group stays an opaque reference. The
+  public response excludes the storage bindings.
+- The live open-alerts response carries the requested window and the same
+  `openAlerts` evidence. A live result can be complete or partial. A scan
+  fallback requires a reason and retains its observation window. A scan that
+  was complete for its own window is stale if it cannot cover the live
+  request. An unavailable result carries the fallback reason and an
+  unobserved state. Partial results count only the instances observed, so an
+  empty partial result leaves the total for the window unknown.
+
+Two configuration sources qualify the map: `diagnostic-settings` and
+`data-collection-associations`. An edge requires an observed source that can
+substantiate its kind. For example, diagnostic settings substantiate a
+configured export, data collection rule records substantiate machine
+collection and workspace destinations, telemetry can substantiate observed
+flow, and a rule definition substantiates a notification link. Resolved action-group details
+require an observed action-group source. Rule definitions require
+observed evidence from their rule family and inventory-only rows require
+observed inventory. A configured match that resolves to a rule row requires
+an enabled definition. When the rule list is complete, configured matches,
+rule nodes and joined alert instances resolve to rule rows.
+
+Roll out reader-first because version one rejects unknown keys: publish
+validators that accept the optional sections, adopt them in the API and
+Portal, then let the engine write them.
+
+## Response readiness and workspace cap evidence
+
+- Rule inventory counts enabled definitions with an explicit empty direct
+  action-group list separately from definitions whose direct references could
+  not be read. These are counts before the display limit. Effective routing
+  also considers applicable alert processing rules.
+- Alert activity counts distinct rules joined to the observed fires before
+  display limits. Unmatched fires remain separate. `suppressionObservedCount`
+  counts fires with an explicit suppression outcome. `knownSuppressedCount`
+  is the subset Azure marked suppressed. Unobserved fires have no outcome.
+- `responseReadiness` partitions the enabled definitions observed in the
+  rule inventory into configured routes, verified gaps, applicable suppression
+  and unverified routes. Verified delivery is an optional subset of configured
+  routes and requires receipt or test evidence. Use rule source coverage to
+  qualify the denominator. When redacting an external node, withhold the
+  aggregate until all contributing destination evidence can be authorized.
+- An unread action group can carry an enumerated reason. `not-found` means
+  an authorized read found no resource. No provider error text is exposed.
+- Workspace `capHistory` counts distinct UTC dates with cap events within its
+  observed window. A rolling 30-day window may span 31 UTC dates. The reset
+  timestamp is a separate workspace configuration observation. An optional
+  `capIncrease` links the proposed quota and modeled additional billable
+  ingestion per day to an available ingestion scenario in `costs`. The cost
+  row supplies the period, currency, rates and assumptions.
+- Cap and routing action rows can include a stable `reasonCode` alongside
+  their evidence references and fallback text. Formatted wording stays a
+  consumer concern. Activity Log instance severity and processing rule
+  recurrences use the existing fields.
+
+## Coverage and alert activity comparison
+
+Optional `coverageSummary` counts all assessed findings, including omitted
+rows. Optional `previousScan` identifies a prior completed generation with
+comparable coverage counts or an alert count and its observation window.
+Field absence represents unavailable comparison evidence. The report's
+billing periods remain independent of scan comparisons.
+
+Rule activity can include optional counts for new and acknowledged responses,
+active stateful conditions, resolved alerts and known suppression. These
+counts use the report's observed alert window and are independent of the
+open-alert rows retained for display. Reported suppression is limited to
+instances with suppression evidence.
+
+## Workspace architecture
+
+`workspaceArchitecture` is optional in storage and the authorized response.
+Each workspace row is scoped to current local inventory. Independent route
+coverage describes Application Insights attachments, diagnostic settings,
+machine associations and Heartbeat. Grouped source counts include location,
+declared environment and configured or observed evidence. Unresolved routes
+are counted without identifying an external workspace.
+
+Workspace rows reference retained log rules and the section's bounded review
+actions by opaque ID.
+The review kind identifies cross-region routing, mixed environments or
+Application Insights consolidation. Sentinel evidence references the separate
+workspace recommendation. Optional workspace spend is billing-backed, scoped
+to its original resource window and currency, and excludes estimates. Reject
+dangling references and external topology bindings for architecture entries.
+
+## Receiver, telemetry and processing rule details
+
+The optional detail blocks have their own coverage and generation. A read
+that was denied or unavailable carries that state without data. A partial
+or stale read preserves its reason and observation. Complete empty lists
+represent checked sources that returned zero rows. Bounds and omitted
+counts apply to stored and projected rows.
+
+- Action group nodes can carry `receivers`. The report counts configured
+  receivers by channel from an observed action group definition. Each
+  retained row can show its type, safe display label, enablement state,
+  common alert schema setting, and an email domain, webhook hostname or
+  Azure resource name where appropriate. Counts include disabled receivers.
+  Shared exports use channel counts by default. The API
+  checks the owning scope before returning external receiver details or
+  derived conclusions. Receiver configuration and tested delivery remain
+  separate evidence.
+- Workspace nodes can carry `workspaceSettings`. Configuration records the
+  pricing tier, default retention, daily cap and Azure ingestion status at
+  the read time. Table definitions carry plan and effective interactive and
+  total retention. `billableIngestion` carries workspace Usage totals by
+  table in decimal GB, with the actual UTC window of at most 31 days. Join
+  names case-insensitively to current table definitions. A cap status
+  describes the read instant. Billable GB measures volume.
+- Application Insights nodes can carry `applicationInsightsSettings`.
+  The component's ingestion sampling percentage and retention property are
+  independent of its daily cap. A workspace-based component uses its
+  workspace table settings for effective retention. `traceSeverity`
+  reports AppTraces record counts and billable bytes by severity for an
+  actual UTC window of at most seven days. The producer attributes rows to
+  the component before aggregation. The observed severity mix describes
+  ingested telemetry. App and SDK settings are outside this contract.
+- Data collection rule nodes can carry `collectionSettings`. Performance
+  inputs show the sampling interval and number of configured counter
+  specifiers. A specifier can expand to multiple counters. Windows event
+  inputs show a query count and known channels and levels. Syslog inputs
+  can show facilities and levels. Streams identify the configured output.
+  Collection settings and workspace usage are independent evidence, so a
+  shared stream alone cannot establish which rule caused a volume of data.
+- `processingRules` records the observed scope, state, known filter count,
+  action and schedule of Azure alert processing rules. Azure can suppress
+  notifications or add action groups. A rule can scope multiple resource
+  groups and individual resources together. Schedules support one-time UTC
+  windows and daily, weekly or monthly local recurrence in the provider's
+  time zone. Unresolved schedule evidence is unverified. Findings can
+  reference the enabled rules proved applicable to the evaluated route
+  through `routing.processingRuleIds`. The engine evaluates scope, filters,
+  time and overlapping rules before classifying suppression or routing.
+  Service Health alerts are outside alert processing rules. The API applies
+  the owning-scope check to groups added by processing rules and to routing
+  conclusions derived from those groups.
+
+Raw destinations, addresses, phone numbers, credential-bearing URLs, XPath,
+queries and trace messages stay in the protected source. Optional blocks
+let readers accept previous scans while Cloud Engine adopts the new fields.
+
+## Withholding other subscriptions' map nodes
+
+- `withholdMonitoringReportNodes(report, hiddenNodeIds)` turns the named map nodes into opaque references (an action
+  group becomes `referenced` with a generic label) and drops the channels from findings whose rule notifies a hidden
+  action group, keeping their route state so counts still reconcile. The API passes the nodes whose owning scope the
+  caller cannot view; the report worker passes every node in `externalTopologyScopes`, because an unattended report
+  cannot check the reader's access.
+- The Reports catalogue id `monitoring-coverage` (`REPORT_PACK_REPORT_IDS`) requires the `monitoring_coverage` feature;
+  its disabled failure code is `monitoring-coverage-disabled`.
+
+## Publication and compatibility
+
+The contracts live in `src/reporting/monitoring/` and are exported from the
+package root. Existing Azure Monitor collection, Portal generation,
+scheduling and Report Pack contracts have independent schemas. A completed
+generation without report evidence can be represented as
+`state: 'unavailable', reason: 'not-collected'` in the report response.
+Use a reader-first rollout or a new schema version when changing the strict
+version-one shape.
+
+The package checks allowed keys, bounded rows, identities, time windows,
+count consistency and declared evidence sources. The engine owns source
+collection and claim evaluation. The API owns authorization, generation
+selection, size limits before decoding and safe projection of display text.
+Raw Azure payloads, receiver identifiers, query text and credential-bearing
+URLs have no fields in these contracts.
+
+## Verification
+
+The [configuration-only example](../../../examples/monitoring-report-evidence.json)
+includes inventory-only log rules, unverified delivery, historical disabled
+history and a retail estimate. `npm run build` compiles the types for package
+consumers. `npm run check:monitoring-report-contracts` exercises real root
+exports in ESM and CommonJS, including stale history, empty observations,
+generation mismatch, private fields and monetary evidence. It covers
+condition references, inventory-only limits, query-text rejection, edge
+direction and evidence, denied sources, unresolved rules and the live
+response fallback. It also checks receiver counts and redaction, independent
+observation windows, aggregate-only telemetry, and processing rule references.

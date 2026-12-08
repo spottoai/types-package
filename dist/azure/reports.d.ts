@@ -1,5 +1,24 @@
 import { Tags } from '../tags';
+import type { CostDateBasis } from './prices';
+import type { CostComposition } from './costComposition.js';
+import type { AzureFinancialChargeCoverageV1, AzureFinancialChargePolicyRefV1, AzureFinancialChargeSourceV1, DecompositionTreeFinancialChargeSourceCostsV1, DecompositionTreeNodeFinancialChargeSourceCostsV1 } from './financialChargePolicy.js';
+export type BillingChargeSource = 'marketplace' | 'azure' | 'mixed' | 'unknown';
+export type BillingCadence = 'daily' | 'monthly' | 'unknown';
+/** Billing-source facts attached by the backend. This is not lifecycle evidence. */
+export interface BillingChargeContext {
+    source: BillingChargeSource;
+    publisher?: string;
+    product?: string;
+    cadence?: BillingCadence;
+}
+/** Azure inventory lifecycle facts. An absent createdInPeriod means unknown. */
+export interface ResourceLifecycleContext {
+    createdAt?: string;
+    createdInPeriod?: boolean;
+}
 export interface DecompositionTreeNode {
+    [key: string]: unknown;
+    id?: string;
     /** e.g., "Resource Group A", "Storage", "Standard Page Blob v2", "Storage Account", "mystorageaccount" */
     name: string;
     cost: number;
@@ -14,7 +33,26 @@ export interface DecompositionTreeNode {
     costChangePercent?: number;
     children?: DecompositionTreeNode[];
     /** Total spend at this level (for percentage calculation) */
-    totalSpend: number;
+    totalSpend?: number;
+    totalSpendAmortized?: number;
+    totalSpendPrevious?: number;
+    totalSpendAmortizedPrevious?: number;
+    displayName?: string;
+    nodePath?: string;
+    expanded?: boolean;
+    collapsed?: boolean;
+    hasChildren?: boolean;
+    forceCollapsedView?: boolean;
+    subscriptionId?: string;
+    dataSource?: string;
+    actualShare?: number;
+    estimatedShare?: number;
+    estimationMethod?: string;
+    pricingSource?: string;
+    metricsInput?: Record<string, unknown>;
+    unitRates?: Record<string, number>;
+    metadata?: Record<string, unknown>;
+    blendedComponents?: unknown;
     /** Analysis of why costs changed (only present on leaf nodes) */
     changeAnalysis?: CostChangeAnalysis;
     /** Only present on leaf nodes (individual resources) */
@@ -22,6 +60,15 @@ export interface DecompositionTreeNode {
     tags?: Record<string, string>;
     spottoTags?: Tags;
     resourceId?: string;
+    chargeContext?: BillingChargeContext;
+    resourceLifecycle?: ResourceLifecycleContext;
+    composition?: CostComposition;
+    /**
+     * Unadjusted Azure-native/Marketplace/unknown split of this node's current and
+     * comparison amounts (tree version 2.1+). Read the contract header from
+     * `DecompositionTree.financialChargeSourceCosts`.
+     */
+    financialChargeSourceCosts?: DecompositionTreeNodeFinancialChargeSourceCostsV1;
 }
 export interface MeterDetail {
     /** "P1 v3 App" */
@@ -34,17 +81,24 @@ export interface MeterDetail {
     quantity: number;
     /** 12.721536 */
     cost: number;
-    /** 12.721536 */
-    costAmortized: number;
+    /** 12.721536; absent when the meter has no amortized evidence */
+    costAmortized?: number;
     /** cost / quantity = rate per unit */
     unitCost?: number;
+    /**
+     * Publisher source of this meter's billing rows ('unknown' when rows disagree or
+     * lack publisher evidence). Lets the API project meter amounts on mixed leaves.
+     */
+    financialChargeSource?: AzureFinancialChargeSourceV1;
 }
 export interface DecompositionTree {
     root: DecompositionTreeNode;
     period: {
         startDate: string;
         endDate: string;
-        type: 'billing_period' | 'calendar_month' | 'rolling_30_days';
+        type: 'billing_period' | 'calendar_month' | 'calendar_day' | 'rolling_30_days';
+        basis?: CostDateBasis;
+        timeZone?: string;
     };
     lastUpdated: string;
     totalSpend: number;
@@ -54,6 +108,30 @@ export interface DecompositionTree {
     currency: string;
     currencySymbol: string;
     version?: string;
+    composition?: CostComposition;
+    /**
+     * Separate cost tree used by newly generated formal customer exports. The
+     * ordinary root remains the all-charge Azure reconciliation view.
+     */
+    formalFinancialProjection?: DecompositionTreeFinancialProjectionV1;
+    /**
+     * Contract header and unadjusted source split for `totalSpend*` (tree version
+     * 2.1+). Absent on older trees; the API must then treat a discounted total as
+     * unavailable unless it can prove the split from other same-window evidence.
+     */
+    financialChargeSourceCosts?: DecompositionTreeFinancialChargeSourceCostsV1;
+}
+export interface DecompositionTreeFinancialProjectionV1 {
+    contractVersion: 'financial-charge-policy/v1';
+    financialChargePolicyRef: AzureFinancialChargePolicyRefV1;
+    financialChargeSource: 'azure-native';
+    financialChargeCoverage: AzureFinancialChargeCoverageV1;
+    comparisonFinancialChargeCoverage: AzureFinancialChargeCoverageV1;
+    root: DecompositionTreeNode;
+    totalSpend: number;
+    totalSpendAmortized?: number;
+    totalSpendPrevious?: number;
+    totalSpendAmortizedPrevious?: number;
 }
 export interface EstimationTree extends DecompositionTree {
     dataSource: 'estimated' | 'blended' | 'actual' | 'metrics_pricing';
@@ -129,7 +207,7 @@ export interface EstimationTreeNode extends DecompositionTreeNode {
     /** Resource lifecycle end date (if known) used to cap estimation */
     resourceLifecycleEndDate?: number;
     /** Detected billing cadence for this node */
-    billingCadence?: 'daily' | 'monthly' | 'unknown';
+    billingCadence?: BillingCadence;
     /** Confidence of billing cadence detection */
     billingCadenceConfidence?: 'high' | 'medium' | 'low';
     /**
@@ -200,6 +278,15 @@ export interface DecompositionTreeEntry {
     tree: DecompositionTree;
 }
 export interface DecompositionTreeSummary {
+    id?: string;
+    root?: DecompositionTreeNode;
+    currency?: string;
+    currencySymbol?: string;
+    totalSpend?: number;
+    totalSpendAmortized?: number;
+    totalSpendPrevious?: number;
+    totalSpendAmortizedPrevious?: number;
+    version?: string;
     entries: DecompositionTreeEntry[];
     lastUpdated: string;
 }

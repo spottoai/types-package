@@ -7,6 +7,10 @@ export interface DisplayMetric {
 export interface DailyMetrics {
     /** YYYYMMDD */
     date: number;
+    /** Calendar semantics for the date-only value. */
+    basis?: 'utc' | 'company-local' | 'billing-calendar';
+    /** IANA timezone when basis is company-local. */
+    timeZone?: string;
     /** number spend on the resource that day */
     spend: number;
     /** number amortized spend on the resource that day */
@@ -92,33 +96,8 @@ export interface ScaleAction {
     cooldown: string;
 }
 export type WorkloadType = 'WebApp' | 'API' | 'BatchProcessing' | 'DatabaseWorkload' | 'General';
-export interface MetricStats {
-    average: number;
-    median: number;
-    p50: number;
-    p75: number;
-    p90: number;
-    p95: number;
-    p99: number;
-    min: number;
-    max: number;
-    frequency: number;
-    trend: number;
-    variance: number;
-    count: number;
-    /** for availability metrics */
-    uptime?: number;
-    peakHours?: number;
-    offPeakHours?: number;
-    totalDataPoints: number;
-    runningDataPoints: number;
-    nonRunningDataPoints: number;
-    runningTimePercentage: number;
-    longestRunningStreak: number;
-    longestDowntimeStreak: number;
-    averageUptimeStreak: number;
-    averageDowntimeStreak: number;
-}
+import type { MetricStats } from '../common/metricStats';
+export type { MetricStats };
 export interface AlertCondition {
     severity: 'info' | 'warning' | 'critical' | 'underutilized';
     /** JSONata expression */
@@ -147,6 +126,15 @@ export interface MetricConfigMetadata {
     filter?: string;
     metricNamespace?: string;
 }
+export type MetricConfig = MetricConfigMetadata;
+export interface MetricAlertEvaluation {
+    /** Operational plots evaluate alert rules; trend-only plots are display-only. */
+    mode: 'operational' | 'trend-only';
+    /** Fixed backend observation window used for alert evaluation. */
+    windowDays?: number;
+    /** Native ISO-8601 cadence used for alert evaluation, such as PT5M. */
+    interval?: string;
+}
 export interface MetricPlot {
     /** e.g. "CPU and Memory Utilization" */
     title: string;
@@ -158,11 +146,14 @@ export interface MetricPlot {
     reasoning: string;
     yAxisTitle?: string;
     yAxisSuffix?: string;
+    alertEvaluation?: MetricAlertEvaluation;
     metrics: MetricPlotMetric[];
 }
 export interface MetricPlotMetric {
     /** e.g. CPU Utilization */
     name: string;
+    /** Collected metric group used to disambiguate repeated Azure metric names. */
+    sourceCollection?: string;
     /** e.g. "CPU Utilization is the percentage of CPU time used by the resource." */
     description: string;
     /** e.g. "CPU Utilization is the percentage of CPU time used by the resource." */
@@ -177,6 +168,8 @@ export interface MetricPlotMetric {
 export interface MetricsDefinition {
     name: string;
     metricName: string;
+    /** Collected metric group used to disambiguate repeated Azure metric names. */
+    sourceCollection?: string;
     description: string;
     details: string;
     stats: MetricStats;
@@ -218,7 +211,14 @@ export interface MetricsDisplay {
     chartType: 'line' | 'area' | 'bar' | 'scatter';
     optimizationFocus: 'cost' | 'performance' | 'reliability' | 'efficiency';
     reasoning: string;
+    alertEvaluation?: MetricAlertEvaluation;
     legends?: MetricsDisplayLegend | MetricsDisplayLegend[];
+    actualMetrics?: Record<string, string | string[]>;
+    seriesTransforms?: Record<string, {
+        strategy: string;
+        label?: string;
+        unit?: string;
+    }>;
 }
 export interface MetricsDisplayLegend {
     name: string;

@@ -54,14 +54,7 @@ export interface RecommendationStateBase extends ProviderScope {
   effort: 'High' | 'Medium' | 'Low';
   /** true if the user has read the recommendation */
   read: boolean;
-  status:
-    | 'Active'
-    | 'Prioritized'
-    | 'Dismissed'
-    | 'Archived'
-    | 'Implementing'
-    | 'Implemented'
-    | 'Failed';
+  status: 'Active' | 'Prioritized' | 'Dismissed' | 'Archived' | 'Implementing' | 'Implemented' | 'Failed';
   /** Date the recommendation was scheduled for */
   scheduledAt?: Date;
   /** Date the recommendation state was created */
@@ -140,8 +133,21 @@ export interface RecommendationHistory {
 export interface Comment {
   id: string;
   userId: string;
-  userName: string;
+  userName?: string;
   userAvatar?: string;
   content: string;
   createdAt: string;
+  mentions?: CommentMention[];
+  notificationContext?: CommentNotificationContext;
+}
+
+export interface CommentMention {
+  userId: string;
+  displayName: string;
+}
+
+export interface CommentNotificationContext {
+  title: string;
+  summary?: string;
+  affectedResources?: string;
 }

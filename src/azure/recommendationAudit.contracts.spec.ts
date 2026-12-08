@@ -6,6 +6,7 @@ import type {
   RecommendationAuditQueryResponse,
   RecommendationAuditRowKind,
   RecommendationAuditTimelineEvent,
+  RecommendationWorkflowAuditDetails,
 } from './recommendationAudit';
 
 const resourceTargetQuery: GetRecommendationAuditQuery = {
@@ -126,12 +127,53 @@ const timelineItemWithImplementationFailedEventType: RecommendationAuditTimeline
   eventType: 'ImplementationFailed',
 };
 
+const workflowBlockedDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowBlocked',
+  flowItemId: 'flow-sub-123-rec-123',
+  blockedReason: 'Waiting for a maintenance window.',
+  reviewAt: '2026-04-01T00:00:00.000Z',
+};
+
+const timelineItemWithWorkflowBlockedEventType: RecommendationAuditTimelineEvent = {
+  ...timelineItem,
+  eventId: 'evt-6',
+  eventType: 'WorkflowBlocked',
+  eventDetails: JSON.stringify(workflowBlockedDetails),
+};
+
+const returnedToSuggestionsDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'ReturnedToSuggestions',
+  flowItemId: 'flow-sub-123-rec-123',
+  systemTrackId: 'resource-hygiene',
+};
+
+const repairedDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowRepaired',
+  flowItemId: 'flow-sub-123-rec-123',
+  repairId: 'repair-123',
+  repairedSurfaces: ['workflow', 'projection'],
+};
+
+const sourceChangedDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowSourceChanged',
+  flowItemId: 'flow-sub-123-rec-123',
+  systemTrackId: 'resource-hygiene',
+  previousSourceFingerprint: 'sha256:before',
+  sourceFingerprint: 'sha256:after',
+  sourceChangeKind: 'changed',
+};
+
 const response: RecommendationAuditQueryResponse = [
   timelineItem,
   timelineItemWithNullableDisplayName,
   timelineItemWithAddedEventType,
   timelineItemWithArchivedEventType,
   timelineItemWithImplementationFailedEventType,
+  timelineItemWithWorkflowBlockedEventType,
 ];
 
 void resourceTargetQuery;
@@ -145,6 +187,10 @@ void rowColumnsWithNullableDisplayName;
 void rowColumnsWithAddedEventType;
 void rowColumnsWithArchivedEventType;
 void timelineItemWithImplementationFailedEventType;
+void workflowBlockedDetails;
+void returnedToSuggestionsDetails;
+void repairedDetails;
+void sourceChangedDetails;
 void response;
 
 // @ts-expect-error target view requires recommendationId.
@@ -220,6 +266,47 @@ const invalidRowColumnsDisplayName: RecommendationAuditEventRowColumns = {
   UserDisplayName: 123,
 };
 
+const invalidWorkflowAuditDetailsVersion: RecommendationWorkflowAuditDetails = {
+  // @ts-expect-error workflow detail schema version is fixed.
+  schemaVersion: 2,
+  eventType: 'WorkflowAssigned',
+  flowItemId: 'flow-sub-123-rec-123',
+};
+
+// @ts-expect-error workflow blocked details require a blocked reason.
+const invalidWorkflowBlockedDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowBlocked',
+  flowItemId: 'flow-sub-123-rec-123',
+};
+
+const invalidWorkflowUnblockedDestination: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowUnblocked',
+  flowItemId: 'flow-sub-123-rec-123',
+  // @ts-expect-error unblock audit destinations cannot remain Blocked.
+  toLane: 'blocked',
+};
+
+const invalidWorkflowRepairDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowRepaired',
+  flowItemId: 'flow-sub-123-rec-123',
+  repairId: 'repair-123',
+  // @ts-expect-error applied repair audit details require at least one repaired surface.
+  repairedSurfaces: [],
+};
+
+// @ts-expect-error source-change audit details preserve the prior fingerprint.
+const invalidWorkflowSourceChangedDetails: RecommendationWorkflowAuditDetails = {
+  schemaVersion: 1,
+  eventType: 'WorkflowSourceChanged',
+  flowItemId: 'flow-sub-123-rec-123',
+  systemTrackId: 'resource-hygiene',
+  sourceFingerprint: 'sha256:after',
+  sourceChangeKind: 'changed',
+};
+
 void invalidTargetWithoutRecommendationId;
 void invalidResourceTargetWithoutResourceId;
 void invalidFeedWithResourceId;
@@ -230,3 +317,8 @@ void invalidTrackViewType;
 void invalidEnvelopeAsCanonicalResponse;
 void invalidTimelineDisplayName;
 void invalidRowColumnsDisplayName;
+void invalidWorkflowAuditDetailsVersion;
+void invalidWorkflowBlockedDetails;
+void invalidWorkflowUnblockedDestination;
+void invalidWorkflowRepairDetails;
+void invalidWorkflowSourceChangedDetails;

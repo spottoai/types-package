@@ -1,0 +1,437 @@
+import {
+  ARTIFACT_GENERATION_SCHEMA_VERSION,
+  isSafeAwsBillingDriverResourceId,
+  AWS_COMMAND_ACTIONS,
+  AWS_COMMAND_ENTITIES,
+  AWS_COMMAND_PROVIDER,
+  AWS_COMMAND_SCHEMA_VERSION,
+  AWS_ESTATES_MANIFEST_PROVIDER,
+  AWS_ESTATES_MANIFEST_SCHEMA_VERSION,
+  AWS_FORBIDDEN_CREDENTIAL_FIELDS,
+  AWS_SCHEDULED_REFRESH_SCAN_KINDS,
+  RESOURCE_GRAPH_LOGICAL_NAME,
+  RESOURCE_GRAPH_SCHEMA_VERSION,
+  PORTAL_VIEW_HISTORY_CADENCES,
+  PORTAL_VIEW_HISTORY_ARTIFACTS,
+  PORTAL_VIEW_HISTORY_MAX_ARTIFACT_JSON_BYTES,
+  PORTAL_VIEW_HISTORY_MAX_MANIFEST_JSON_BYTES,
+  type PortalViewHistoryCadence,
+  type PortalViewHistoryArtifact,
+  type PortalViewHistoryManifest,
+  type PortalViewHistoryManifestPeriod,
+  type PortalViewHistoryArtifactMap,
+  type PortalViewHistoryArtifactDocument,
+  type ArtifactGenerationManifest,
+  type AwsCommand,
+  type AwsAccountRefreshCommand,
+  type WorkflowTracingOptions,
+  type AwsCommandAction,
+  type AwsCommandEntity,
+  type AwsCompanyTrustSetupResponse,
+  type AwsEstatesManifest,
+  type AwsForbiddenCredentialField,
+  type AwsScheduledRefreshTickCommand,
+  type ScheduledScanSlot,
+  type CostDateBasis,
+  type DailyMetrics,
+  type DecompositionTree,
+  type PublicCloudAccountDto,
+  ProviderName,
+  type ResourceCostPeriodMetadata,
+  type ResourceSpend,
+  type ResourceGraphArtifact,
+  validateResourceGraphArtifact,
+  type PublicRelationshipArtifact,
+  type PublicRelationshipProviderScope,
+  type SecurityPostureArtifact,
+  type SecureScoreEvidence,
+  type AwsSecurityPostureArtifact,
+} from '@spottoai/types-package';
+import {
+  AWS_PORTAL_PUBLIC_ARTIFACT_SCHEMA_VERSION,
+  AWS_PUBLIC_ARTIFACT_SCHEMA_VERSION,
+  AWS_PUBLIC_ARTIFACT_TYPES,
+  AWS_RESOURCE_TYPE_PATTERN,
+  validateAwsResourceGraphArtifact,
+  type AwsPortalLifecycleArtifact,
+  type AwsResourceGraphArtifact,
+  type AwsEstatesManifest as AwsSubpathEstatesManifest,
+  type AwsAccountRefreshCommand as AwsSubpathAccountRefreshCommand,
+  type AwsScheduledRefreshTickCommand as AwsSubpathScheduledRefreshTickCommand,
+  type AwsSecurityPostureArtifact as AwsSubpathSecurityPostureArtifact,
+} from '@spottoai/types-package/aws';
+
+const workflowTracing: WorkflowTracingOptions = { enabled: true };
+const accountRefreshTracing: AwsAccountRefreshCommand['tracing'] = workflowTracing;
+const subpathRefreshTracing: AwsSubpathAccountRefreshCommand['tracing'] = accountRefreshTracing;
+void subpathRefreshTracing;
+
+const historyCadences: readonly PortalViewHistoryCadence[] = PORTAL_VIEW_HISTORY_CADENCES;
+const historyArtifacts: readonly PortalViewHistoryArtifact[] = PORTAL_VIEW_HISTORY_ARTIFACTS;
+const historyManifest: PortalViewHistoryManifest = {
+  schemaVersion: 1,
+  subscriptionId: '123456789012',
+  cadence: 'daily',
+  generatedAt: '2026-10-05T00:00:00.000Z',
+  retention: { maxPeriods: 7 },
+  periods: [],
+};
+type PublishedPortalViewHistoryTypes = [PortalViewHistoryManifestPeriod, PortalViewHistoryArtifactMap, PortalViewHistoryArtifactDocument];
+void [historyCadences, historyArtifacts, historyManifest, PORTAL_VIEW_HISTORY_MAX_ARTIFACT_JSON_BYTES, PORTAL_VIEW_HISTORY_MAX_MANIFEST_JSON_BYTES];
+
+const awsSecureScoreEvidence: SecureScoreEvidence = {
+  status: 'available',
+  percentage: 0,
+  providerName: 'aws',
+  source: 'security-hub-cspm',
+  method: 'control-pass-rate',
+  controlCounts: { passed: 0, failed: 1, unknown: 0, noData: 0, disabled: 0 },
+};
+const awsSecurityPosture = {
+  schemaVersion: 1,
+  provider: 'aws',
+  accountId: '123456789012',
+  providerName: 'aws',
+  providerScopeId: '123456789012',
+  artifactType: 'security-posture',
+  artifactGeneration: { runId: 'security-run-1', generatedAt: '2026-10-03T00:00:00.000Z' },
+  generatedAt: '2026-10-03T00:00:00.000Z',
+  status: 'available',
+  secureScore: 0,
+  secureScoreEvidence: awsSecureScoreEvidence,
+  coverage: { status: 'available', scopes: [] },
+  standards: [],
+  controls: [],
+  findings: [],
+} satisfies AwsSecurityPostureArtifact;
+const neutralSecurityPosture: SecurityPostureArtifact = awsSecurityPosture;
+const subpathSecurityPosture: AwsSubpathSecurityPostureArtifact = awsSecurityPosture;
+void [neutralSecurityPosture, subpathSecurityPosture];
+
+const commandEntities: readonly AwsCommandEntity[] = AWS_COMMAND_ENTITIES;
+const commandActions: readonly AwsCommandAction[] = AWS_COMMAND_ACTIONS;
+const forbiddenCredentialFields: readonly AwsForbiddenCredentialField[] = AWS_FORBIDDEN_CREDENTIAL_FIELDS;
+const scheduledRefreshScanKinds = AWS_SCHEDULED_REFRESH_SCAN_KINDS;
+const publicArtifactTypes = AWS_PUBLIC_ARTIFACT_TYPES;
+const portalArtifactConstants = [
+  AWS_PUBLIC_ARTIFACT_SCHEMA_VERSION,
+  AWS_PORTAL_PUBLIC_ARTIFACT_SCHEMA_VERSION,
+  RESOURCE_GRAPH_LOGICAL_NAME,
+  AWS_RESOURCE_TYPE_PATTERN,
+] as const;
+const resourceGraphValidators = [validateAwsResourceGraphArtifact, validateResourceGraphArtifact] as const;
+const packedRelationshipScope: PublicRelationshipProviderScope = {
+  providerName: ProviderName.Aws,
+  providerScopeId: '123456789012',
+};
+type PackedAwsPublicArtifacts = AwsPortalLifecycleArtifact | AwsResourceGraphArtifact;
+
+const companyTrustSetup: AwsCompanyTrustSetupResponse = {
+  provider: 'AWS',
+  externalId: 'spotto-generated-external-id',
+  createdAt: '2026-07-15T00:00:00.000Z',
+  onboarding: { deployment: 'prod-us', region: 'us-east-1', registrationTopicArn: 'arn:aws:sns:us-east-1:111122223333:spotto-aws-connect-prod-us', roleName: 'SpottoReadOnlyRole-prod-us', exportName: 'spotto-cur2-prod-us' },
+  onboardingBundle: {
+    schemaVersion: 1,
+    roleName: 'SpottoReadOnlyRole',
+    rolePurposes: ['resource-discovery', 'billing-definition', 'billing-storage'],
+    trustedPrincipalArn: 'arn:aws:iam::111122223333:role/ExampleSpottoPrincipal',
+    trustedPrincipalAccountId: '111122223333',
+    trustPolicy: {
+      Version: '2012-10-17',
+      Statement: [
+        {
+          Sid: 'AllowSpottoCloudEngineAccess',
+          Effect: 'Allow',
+          Principal: { AWS: 'arn:aws:iam::111122223333:role/ExampleSpottoPrincipal' },
+          Action: 'sts:AssumeRole',
+        },
+      ],
+    },
+    managedPolicies: [
+      {
+        name: 'ReadOnlyAccess',
+        arn: 'arn:aws:iam::aws:policy/ReadOnlyAccess',
+        accessScope: 'broad-read-only-preview',
+        warning: 'Broad preview access.',
+      },
+    ],
+    readAccessPolicyName: 'SpottoReadOnlyAccess',
+    readAccessPolicy: {
+      Version: '2012-10-17',
+      Statement: [{ Sid: 'DenySecretReads', Effect: 'Deny', Action: 'secretsmanager:GetSecretValue', Resource: '*' }],
+    },
+    instructionsMarkdown: '# Spotto AWS onboarding instructions',
+  },
+};
+
+const acceptedAt = '2026-07-15T00:00:00.000Z';
+
+const estatesManifest: AwsEstatesManifest = {
+  schemaVersion: AWS_ESTATES_MANIFEST_SCHEMA_VERSION,
+  provider: AWS_ESTATES_MANIFEST_PROVIDER,
+  companyId: 'company-123',
+  updatedAt: '2026-07-31T00:00:00.000Z',
+  estates: [],
+};
+const estatesManifestFromAwsSubpath: AwsSubpathEstatesManifest = estatesManifest;
+
+const estateReconcileCommand: AwsCommand = {
+  schemaVersion: AWS_COMMAND_SCHEMA_VERSION,
+  provider: AWS_COMMAND_PROVIDER,
+  entity: 'estate',
+  action: 'reconcile',
+  companyId: 'company-123',
+  estateId: 'estate-123',
+  manifestRevision: 'etag-42',
+  requestId: 'request-123',
+  correlationId: 'correlation-123',
+  requestedAt: acceptedAt,
+};
+
+const scheduledRefreshTick: AwsScheduledRefreshTickCommand = {
+  schemaVersion: AWS_COMMAND_SCHEMA_VERSION,
+  provider: AWS_COMMAND_PROVIDER,
+  entity: 'scheduler',
+  action: 'tick',
+  scanKind: 'components',
+  scheduledAt: '2026-09-21T04:30:00.000Z',
+  requestId: 'aws-scheduled-refresh:components:2026-09-21T04:30:00.000Z',
+  correlationId: 'aws-scheduled-refresh:components:2026-09-21T04:30:00.000Z',
+  requestedAt: '2026-09-21T04:30:00.000Z',
+};
+const scheduledRefreshTickFromAwsSubpath: AwsSubpathScheduledRefreshTickCommand = scheduledRefreshTick;
+const scheduledRefreshCommand: AwsCommand = scheduledRefreshTickFromAwsSubpath;
+
+const hourlyFullRefreshTick: AwsScheduledRefreshTickCommand = {
+  ...scheduledRefreshTick,
+  scanKind: 'full',
+  scheduledAt: '2026-10-23T13:00:00.000Z',
+  requestId: 'aws:scheduler:tick:api-au.spotto.ai:full:2026-10-23T13:00:00.000Z',
+  correlationId: 'aws:scheduler:tick:api-au.spotto.ai:full:2026-10-23T13:00:00.000Z',
+  requestedAt: '2026-10-23T13:00:00.000Z',
+};
+const hourlyFullRefreshTickFromAwsSubpath: AwsSubpathScheduledRefreshTickCommand = hourlyFullRefreshTick;
+const scheduledScanSlots: readonly ScheduledScanSlot[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+// @ts-expect-error A negative hour is outside the shared twelve-hour cycle.
+const negativeScheduledScanSlot: ScheduledScanSlot = -1;
+// @ts-expect-error Slot twelve wraps to zero and cannot be persisted as a slot.
+const highScheduledScanSlot: ScheduledScanSlot = 12;
+// @ts-expect-error Scheduled scan slots are whole UTC hours.
+const fractionalScheduledScanSlot: ScheduledScanSlot = 0.5;
+// @ts-expect-error Persisted slots use numbers rather than numeric strings.
+const stringScheduledScanSlot: ScheduledScanSlot = '0';
+
+const callerSelectedSlotTick = { ...hourlyFullRefreshTick, scheduledScanSlot: 1 as const };
+// @ts-expect-error Root consumers cannot inject an engine-owned slot through a prebuilt tick.
+const rootTickWithCallerSelectedSlot: AwsScheduledRefreshTickCommand = callerSelectedSlotTick;
+// @ts-expect-error The AWS subpath enforces the same engine-owned slot boundary.
+const awsTickWithCallerSelectedSlot: AwsSubpathScheduledRefreshTickCommand = callerSelectedSlotTick;
+
+const publicAwsAccount: PublicCloudAccountDto = {
+  companyId: 'company-123',
+  id: 'cloud-account-123',
+  name: 'Production AWS',
+  companyName: 'Spotto',
+  provider: 'AWS',
+  authMode: 'crossAccountRole',
+  accountId: '123456789012',
+  awsEstateId: 'estate-123',
+  roleArn: 'arn:aws:iam::123456789012:role/SpottoReadOnly',
+  awsRolePurposes: ['resource-discovery', 'billing-definition', 'billing-storage'],
+  status: 'pending',
+  createdAt: new Date(acceptedAt),
+  updatedAt: new Date(acceptedAt),
+  createdBy: 'user-123',
+};
+
+const publicAwsAccountWithExternalId: PublicCloudAccountDto = {
+  ...publicAwsAccount,
+  // @ts-expect-error Setup-only external IDs must remain excluded from the packed public DTO.
+  externalId: 'customer-secret-external-id',
+};
+
+const publicAwsAccountWithResolvedCredentials: PublicCloudAccountDto = {
+  ...publicAwsAccount,
+  // @ts-expect-error Resolved AWS credentials must remain excluded from the packed public DTO.
+  credentials: { accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'raw-secret' },
+};
+
+const dateBasis: CostDateBasis = 'company-local';
+const dailyMetrics: DailyMetrics = {
+  date: 20260715,
+  basis: dateBasis,
+  timeZone: 'Pacific/Auckland',
+  spend: 1,
+  costAmortized: 1,
+  summary: [],
+};
+const dailyCostPeriod: ResourceCostPeriodMetadata = {
+  kind: 'daily',
+  name: 'daily_2026-07-15',
+  label: 'Jul 15, 2026',
+  date: '2026-07-15',
+  startDate: 20260715,
+  endDate: 20260715,
+  basis: 'billing-calendar',
+};
+const resourceSpend = {
+  cost: 1,
+  quantity: 1,
+  date: 20260715,
+  dateBasis,
+  dateTimeZone: 'Pacific/Auckland',
+  meterCategory: 'Compute',
+  meterSubCategory: 'Virtual Machines',
+  serviceName: 'Virtual Machines',
+  meter: 'Hours',
+  serviceTier: 'Standard',
+  resourceGuid: 'resource-guid',
+} satisfies ResourceSpend;
+const report: DecompositionTree = {
+  root: { name: 'AWS', cost: 1, percentageOfTotal: 100 },
+  period: {
+    startDate: '2026-07-15',
+    endDate: '2026-07-15',
+    type: 'calendar_day',
+    basis: 'billing-calendar',
+  },
+  lastUpdated: acceptedAt,
+  totalSpend: 1,
+  currency: 'NZD',
+  currencySymbol: '$',
+};
+
+const generationManifest = {
+  schemaVersion: ARTIFACT_GENERATION_SCHEMA_VERSION,
+  provider: 'aws',
+  accountId: '123456789012',
+  artifactGeneration: {
+    runId: 'portal-run-1',
+    generatedAt: acceptedAt,
+  },
+  status: 'completed',
+  artifacts: [
+    {
+      name: 'account-summary',
+      mediaType: 'application/json',
+      contentEncoding: 'gzip',
+      byteLength: 100,
+      sha256: 'a'.repeat(64),
+    },
+  ],
+  sourceGenerations: [
+    {
+      provider: 'aws',
+      accountId: '123456789012',
+      source: 'ec2-instances',
+      status: 'available',
+      generationId: 'ec2-generation-1',
+      generatedAt: acceptedAt,
+    },
+  ],
+  evidence: {
+    status: 'complete',
+    issues: [],
+  },
+} satisfies ArtifactGenerationManifest<'aws', '123456789012', 'portal-run-1'>;
+
+const resourceGraph = {
+  schemaVersion: RESOURCE_GRAPH_SCHEMA_VERSION,
+  provider: 'aws',
+  accountId: '123456789012',
+  artifactGeneration: generationManifest.artifactGeneration,
+  generatedAt: acceptedAt,
+  scope: { regions: ['ap-southeast-2'] },
+  nodes: [
+    { id: 'scope', kind: 'scope', name: '123456789012' },
+    { id: 'region', kind: 'region', region: 'ap-southeast-2', name: 'ap-southeast-2' },
+    {
+      id: 'agent',
+      kind: 'resource',
+      family: 'bedrock-agent',
+      resourceType: 'AWS::Bedrock::Agent',
+      region: 'ap-southeast-2',
+      name: 'support-agent',
+      attributes: { agentStatus: 'PREPARED' },
+    },
+  ],
+  edges: [],
+  unresolved: [],
+  coverage: { families: [{ family: 'bedrock-agent', regions: ['ap-southeast-2'], status: 'incomplete', reason: 'permission-denied' }] },
+  stats: { totalNodes: 3, totalEdges: 0, unresolvedCount: 0, truncated: false },
+} satisfies AwsResourceGraphArtifact<'123456789012', 'portal-run-1'>;
+const neutralResourceGraph: ResourceGraphArtifact = resourceGraph;
+const publicRelationshipArtifact: PublicRelationshipArtifact = resourceGraph;
+const packedAwsPublicArtifact: PackedAwsPublicArtifacts = resourceGraph;
+
+void [
+  companyTrustSetup,
+  commandEntities,
+  commandActions,
+  forbiddenCredentialFields,
+  scheduledRefreshScanKinds,
+  estatesManifest,
+  estatesManifestFromAwsSubpath,
+  estateReconcileCommand,
+  scheduledRefreshTick,
+  scheduledRefreshCommand,
+  hourlyFullRefreshTickFromAwsSubpath,
+  scheduledScanSlots,
+  negativeScheduledScanSlot,
+  highScheduledScanSlot,
+  fractionalScheduledScanSlot,
+  stringScheduledScanSlot,
+  rootTickWithCallerSelectedSlot,
+  awsTickWithCallerSelectedSlot,
+  publicAwsAccount,
+  publicAwsAccountWithExternalId,
+  publicAwsAccountWithResolvedCredentials,
+  dailyMetrics,
+  dailyCostPeriod,
+  resourceSpend,
+  report,
+  generationManifest,
+  resourceGraph,
+  neutralResourceGraph,
+  publicRelationshipArtifact,
+  publicArtifactTypes,
+  portalArtifactConstants,
+  resourceGraphValidators,
+  packedAwsPublicArtifact,
+  packedRelationshipScope,
+];
+
+// New parity fields remain optional for existing Azure callers and share one contract across providers.
+import type {
+  AwsResourceCostItemsDescriptorV1,
+  AwsResourceCostItemsChunkV1,
+  Budget,
+  DataProtectionFinding,
+  RecommendationWithResources,
+  RecommendationsView,
+  SavingsEstimateAuthorityV2,
+  StorySavingsCoverage,
+  SkuSavingsBasis,
+} from '@spottoai/types-package';
+import type { AwsResourceCostItemsChunkV1 as AwsChunkFromSubpath } from '@spottoai/types-package/aws';
+const costDescriptor: AwsResourceCostItemsDescriptorV1 = { schemaVersion: 1, kind: 'sha256-prefix2', chunks: { ab: 'ab-digest.json.gz' } };
+const costChunk: AwsResourceCostItemsChunkV1 = { schemaVersion: 1, accountId: '111122223333', bucket: 'ab', currency: 'NZD', itemsByResourceId: {} };
+const subpathChunk: AwsChunkFromSubpath = costChunk;
+const estimateAuthority: SavingsEstimateAuthorityV2 = 'provider-estimate';
+const partialSavings: StorySavingsCoverage = { status: 'partial', estimateAuthority };
+const skuSavingsBasis: SkuSavingsBasis = 'provider-estimate';
+const scopeState: NonNullable<RecommendationWithResources['recommendationState']> = { status: 'Dismissed', statusEndAt: '2026-10-10T00:00:00.000Z', updatedAt: '2026-10-09T00:00:00.000Z' };
+const pendingPublication: RecommendationsView['recommendationStatePendingPublication'] = true;
+const generatedBudget: Budget['generatedBySpotto'] = true;
+const staleFinding: DataProtectionFinding = 'inventory_stale';
+void [costDescriptor, costChunk, subpathChunk, partialSavings, skuSavingsBasis, scopeState, pendingPublication, generatedBudget, staleFinding];
+// @ts-expect-error Snoozed is represented as Dismissed with a future end, not as a stored status.
+const invalidScopeState: NonNullable<RecommendationWithResources['recommendationState']> = { status: 'Snoozed' };
+void invalidScopeState;
+
+const recordedBillingDriverId: unknown = 'arn:aws:future-service:us-east-1::/resource/example';
+if (isSafeAwsBillingDriverResourceId(recordedBillingDriverId, '111122223333')) {
+  const safeRecordedBillingDriverId: string = recordedBillingDriverId;
+  void safeRecordedBillingDriverId;
+}

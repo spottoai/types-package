@@ -1,11 +1,21 @@
-import type { BenefitCostBasis, BenefitScope, BenefitType, IBenefitCoverageBreakdownEntry, IBenefitUtilization } from './benefits.js';
+import type { ProviderName, ProviderScope } from '../common/provider.js';
+import type {
+  BenefitCostBasis,
+  BenefitScope,
+  BenefitType,
+  IBenefitCoverageBreakdownEntry,
+  IBenefitUtilization,
+  IBenefitWeightedUtilizationAggregate,
+} from './benefits.js';
 import type { SubscriptionSummaryLite } from './subscriptions.js';
+import type { AwsCommitmentsPlanningView } from '../aws/commitmentsPlanningView.js';
 
 export type CommitmentsPlanningVersion = '1.0' | '2.0';
 
 export type CommitmentsCommitmentFamily =
   | 'compute-reservation'
   | 'compute-savings-plan'
+  | 'database-savings-plan'
   | 'app-service-reservation'
   | 'managed-disk-reservation'
   | 'blob-storage-reserved-capacity'
@@ -20,14 +30,91 @@ export type CommitmentsCommitmentFamily =
   | 'azure-openai-provisioned-throughput-reservation'
   | 'generic-reservation';
 
-export type CommitmentsSourceKind = 'azure-native' | 'spotto-derived' | 'fallback-heuristic' | 'manual' | 'unknown';
+export type CommitmentsSourceKind = 'azure-native' | 'aws-native' | 'spotto-derived' | 'fallback-heuristic' | 'manual' | 'unknown';
 export type CommitmentsConfidenceLevel = 'high' | 'medium' | 'low' | 'unknown';
 export type CommitmentsRiskLevel = 'critical' | 'high' | 'medium' | 'low' | 'none' | 'unknown';
 export type CommitmentsFreshnessStatus = 'current' | 'stale' | 'partial' | 'unavailable';
+/**
+ * Machine-readable cause for a freshness entry that is not current.
+ * `collection-stale` is valid only with status `stale`: the last successful collection is older than the producer's window.
+ */
+export type CommitmentsFreshnessReasonCode = 'collection-stale' | 'permission-denied' | 'collection-failed' | 'not-collected' | 'status-invalid';
+/** Every `CommitmentsFreshnessReasonCode`, for dependency-free runtime guards. */
+export const COMMITMENTS_FRESHNESS_REASON_CODES: readonly CommitmentsFreshnessReasonCode[] = [
+  'collection-stale',
+  'permission-denied',
+  'collection-failed',
+  'not-collected',
+  'status-invalid',
+];
 export type CommitmentsCredentialStatus = 'valid' | 'expiring' | 'expired' | 'unknown';
 export type CommitmentsRenewalAction = 'renew-as-is' | 'move-before-renewal' | 'rescope' | 'trade-in-to-savings-plan' | 'do-not-renew' | 'review';
-export type CommitmentsReservationUnit = 'hour' | '100-tib-month' | '1-pib-month' | '10-tib-month' | '100-tib-month';
-export type CommitmentsStorageAccessTier = 'hot' | 'cool' | 'archive' | 'premium' | 'transaction-optimized' | 'unknown';
+export type CommitmentsAppliedScopeType =
+  | 'single-resource-group'
+  | 'single-subscription'
+  | 'linked-account'
+  | 'payer'
+  | 'management-group'
+  | 'shared'
+  | 'unknown';
+export interface CommitmentsAppliedScopeProperties {
+  subscriptionId?: string;
+  resourceGroupId?: string;
+  tenantId?: string;
+  managementGroupId?: string;
+  accountId?: string;
+  region?: string;
+  availabilityZone?: string;
+}
+
+/** Public identity for an Azure commitments artifact. */
+export interface AzureCommitmentsPlanningProviderScope extends ProviderScope {
+  providerName: ProviderName.Azure;
+  companyId?: never;
+  scopeType?: never;
+  name?: never;
+  cloudAccountId?: never;
+  status?: never;
+}
+
+/** Public identity for an AWS commitments artifact. */
+export interface AwsCommitmentsPlanningProviderScope extends ProviderScope {
+  providerName: ProviderName.Aws;
+  companyId?: never;
+  scopeType?: never;
+  name?: never;
+  cloudAccountId?: never;
+  status?: never;
+}
+
+export type CommitmentsPlanningProviderScope = AzureCommitmentsPlanningProviderScope | AwsCommitmentsPlanningProviderScope;
+export type CommitmentsInventoryStatus =
+  | 'active'
+  | 'expired'
+  | 'cancelled'
+  | 'failed'
+  | 'pending'
+  | 'split'
+  | 'merged'
+  | 'warning'
+  | 'no-benefit'
+  | 'payment-error'
+  | 'capacity-error'
+  | 'exchanged'
+  | 'restricted'
+  | 'unknown';
+export type CommitmentsReservationUnit =
+  | 'hour'
+  | '10-tib-month'
+  | '100-tib-month'
+  | '1-pib-month'
+  /** Compatibility value still emitted by the current storage-capacity producer. */
+  | '10TiB'
+  /** Compatibility value still emitted by the current storage-capacity producer. */
+  | '100TiB'
+  /** Compatibility value still emitted by the current storage-capacity producer. */
+  | '1PiB';
+export type CommitmentsStorageAccessTier = 'hot' | 'cool' | 'cold' | 'archive' | 'premium' | 'transaction-optimized' | 'unknown';
 export type CommitmentsStorageRedundancy = 'LRS' | 'ZRS' | 'GRS' | 'GZRS' | 'RA-GRS' | 'RA-GZRS' | 'unknown';
 export type CommitmentsStorageBillingModel =
   | 'blob-standard'
@@ -36,16 +123,22 @@ export type CommitmentsStorageBillingModel =
   | 'azure-files-payg'
   | 'azure-files-provisioned-v1'
   | 'azure-files-provisioned-v2'
+  /** Compatibility value still emitted by the current storage-capacity producer. */
+  | 'standard'
+  /** Compatibility value still emitted by the current storage-capacity producer. */
+  | 'premium'
   | 'unknown';
 
-export interface CommitmentsPlanningView {
+export interface CommitmentsPlanningViewBase<
+  TInventoryItem extends CommitmentsInventoryItem = CommitmentsInventoryItem,
+  TPurchaseRecommendation extends CommitmentsPurchaseRecommendation = CommitmentsPurchaseRecommendation,
+> {
   version: CommitmentsPlanningVersion;
   generatedAt: string;
   month?: string;
-  subscription?: SubscriptionSummaryLite;
   utilizationSummary: CommitmentsUtilizationSummary;
   expirySummary: CommitmentsExpirySummary;
-  inventory: CommitmentsInventoryItem[];
+  inventory: TInventoryItem[];
   resourceCoverage: CommitmentsResourceCoverageItem[];
   obsoleteCandidates: CommitmentsObsoleteCandidate[];
   reallocationOpportunities?: CommitmentsReallocationOpportunity[];
@@ -54,9 +147,10 @@ export interface CommitmentsPlanningView {
   freshness?: CommitmentsFreshnessSummary;
   /** @deprecated Legacy read compatibility only. New artifacts should use purchaseRecommendations. */
   vendorRecommendations?: CommitmentsVendorRecommendation[];
-  purchaseRecommendations?: CommitmentsPurchaseRecommendation[];
+  purchaseRecommendations?: TPurchaseRecommendation[];
   diagnostics?: CommitmentsPlanningDiagnostics;
   coverage?: CommitmentsCoverageSummary[];
+  savingsPlanDashboard?: CommitmentsSavingsPlanDashboard;
   renewals?: CommitmentsRenewalDecision[];
   storageCapacity?: CommitmentsStorageCapacitySection;
   risk?: CommitmentsRiskSummary;
@@ -65,17 +159,47 @@ export interface CommitmentsPlanningView {
   phasedOptions?: CommitmentsPhasedOption[];
 }
 
+/**
+ * Backward-compatible commitments view surface.
+ *
+ * New provider-aware producers and runtime validators should use
+ * ProviderScopedCommitmentsPlanningView instead.
+ */
+export interface CommitmentsPlanningView extends CommitmentsPlanningViewBase {
+  benefitAssessmentDependencies?: import('./benefitAssessmentAdmission').AzureBenefitAssessmentDependenciesV1;
+  providerScope?: CommitmentsPlanningProviderScope;
+  subscription?: SubscriptionSummaryLite;
+}
+
+/** Legacy Azure wire shape retained unchanged while Azure producers migrate. */
+export interface LegacyCommitmentsPlanningView extends CommitmentsPlanningView {
+  providerScope?: never;
+}
+
+/** Provider-aware Azure wire shape. Route validation must compare both identities. */
+export interface AzureCommitmentsPlanningView extends CommitmentsPlanningView {
+  providerScope: AzureCommitmentsPlanningProviderScope;
+  subscription: SubscriptionSummaryLite;
+}
+
+/** Strict provider-aware contract for new producers and validation boundaries. */
+export type ProviderScopedCommitmentsPlanningView = AzureCommitmentsPlanningView | AwsCommitmentsPlanningView;
+
 export interface CommitmentsUtilizationSummary {
   total: number;
   withData: number;
   sevenDayAverage?: number;
   thirtyDayAverage?: number;
+  sevenDayAggregates?: IBenefitWeightedUtilizationAggregate[];
+  thirtyDayAggregates?: IBenefitWeightedUtilizationAggregate[];
   byBenefitType: Array<{
     benefitType: BenefitType;
     total: number;
     withData: number;
     sevenDayAverage?: number;
     thirtyDayAverage?: number;
+    sevenDayAggregates?: IBenefitWeightedUtilizationAggregate[];
+    thirtyDayAggregates?: IBenefitWeightedUtilizationAggregate[];
   }>;
 }
 
@@ -93,10 +217,14 @@ export interface CommitmentsInventoryItem {
   commitmentFamily?: CommitmentsCommitmentFamily;
   sourceKind?: CommitmentsSourceKind;
   sourceId?: string;
+  provider?: ProviderName;
+  shape?: CommitmentShape;
   scope: BenefitScope;
+  appliedScopeType?: CommitmentsAppliedScopeType;
+  appliedScopeProperties?: CommitmentsAppliedScopeProperties;
   type: string;
   displayName?: string;
-  status: 'active' | 'expired';
+  status: CommitmentsInventoryStatus;
   subscriptionId?: string;
   purchaseDate?: string;
   expiryDate?: string;
@@ -124,6 +252,12 @@ export interface CommitmentsInventoryItem {
   usedHours?: number;
   utilization?: IBenefitUtilization;
   coveragePercent?: number;
+  annualCommittedCost?: CommitmentsMoneyAmount;
+  /** Provider-reported one-time payment for the full commitment term. */
+  upfrontCost?: CommitmentsMoneyAmount;
+  optimizationImpact?: CommitmentsMoneyAmount;
+  doNotRenewAnnualImpact?: CommitmentsMoneyAmount;
+  breakCostEstimate?: CommitmentsBreakCostEstimate;
   riskLevel?: CommitmentsRiskLevel;
   confidence?: CommitmentsConfidenceLevel;
   linkedRecommendationIds?: string[];
@@ -137,6 +271,9 @@ export interface CommitmentsResourceCoverageItem {
   resourceName?: string;
   resourceType?: string;
   month?: string;
+  windowStart?: string;
+  windowEnd?: string;
+  currency?: string;
   benefitIds: string[];
   benefitNames: string[];
   basis?: BenefitCostBasis;
@@ -155,6 +292,7 @@ export interface CommitmentsResourceCoverageItem {
     currency?: string;
     source?: 'payg-cost' | 'amortized' | 'retail' | 'unknown';
   };
+  source?: CommitmentsSourceMetadata;
   benefitBreakdown?: IBenefitCoverageBreakdownEntry[];
 }
 
@@ -174,6 +312,7 @@ export interface CommitmentShape {
   normalizedSkuName?: string;
   location?: string;
   region?: string;
+  availabilityZone?: string;
   platform?: 'linux' | 'windows' | 'unknown';
   reservationProductName?: string;
   reservedResourceType?: string;
@@ -228,11 +367,7 @@ export interface CommitmentUnlockFinancialLedger {
   notes?: string[];
 }
 
-export type CommitmentTargetSelectionStrategy =
-  | 'capacity-equivalent'
-  | 'charge-equivalent'
-  | 'source-backed'
-  | 'target-required-but-missing';
+export type CommitmentTargetSelectionStrategy = 'capacity-equivalent' | 'charge-equivalent' | 'source-backed' | 'target-required-but-missing';
 
 export interface CommitmentEligibilityMetadata {
   status: CommitmentEligibilityStatus;
@@ -262,6 +397,26 @@ export interface CommitmentsMoneyAmount {
   amount: number;
   currency: string;
   source?: 'actual' | 'amortized' | 'retail' | 'negotiated' | 'payg-cost' | 'unknown';
+  windowStart?: string;
+  windowEnd?: string;
+  flags?: string[];
+}
+
+export interface CommitmentsBreakCostEstimate {
+  status: 'estimated' | 'unavailable';
+  netBreakCost?: number;
+  refundAmount?: number;
+  cancellationFee?: number;
+  currency?: string;
+  policySource: 'azure-policy' | 'billing-scope-policy' | 'not-collected' | 'unknown';
+  confidence: CommitmentsConfidenceLevel;
+  notes?: string;
+  refundLimitConsumed?: number;
+  refundLimitMax?: number;
+  refundLimitRemaining?: number;
+  projectedRefundLimitRemaining?: number;
+  refundLimitCurrency?: string;
+  policyErrors?: string[];
 }
 
 export interface CommitmentsResourceReference {
@@ -280,6 +435,13 @@ export interface CommitmentsFreshnessEntry {
   generatedAt?: string;
   observedAt?: string;
   lastSuccessfulSyncAt?: string;
+  /**
+   * Hours from `lastSuccessfulSyncAt` to the producer's evaluation time, rounded to one decimal place.
+   * Present only with `lastSuccessfulSyncAt`; never negative.
+   */
+  ageHours?: number;
+  /** Machine-readable cause; `reason` remains the human-readable explanation. */
+  reasonCode?: CommitmentsFreshnessReasonCode;
   reason?: string;
   sourceKind?: CommitmentsSourceKind;
 }
@@ -306,7 +468,14 @@ export interface CommitmentsVendorRecommendation {
   linkedCommitmentIds?: string[];
 }
 
-export type CommitmentsPurchaseRecommendationScope = 'single-resource-group' | 'single-subscription' | 'management-group' | 'shared' | 'unknown';
+export type CommitmentsPurchaseRecommendationScope =
+  | 'single-resource-group'
+  | 'single-subscription'
+  | 'linked-account'
+  | 'payer'
+  | 'management-group'
+  | 'shared'
+  | 'unknown';
 
 export type CommitmentsPurchaseRecommendationCoverageState = 'uncovered' | 'partially-covered' | 'covered' | 'unknown';
 
@@ -381,12 +550,7 @@ export interface CommitmentsPurchaseRecommendation {
   quotePolicy?: CommitmentQuotePolicy;
   unlockFinancialLedger?: CommitmentUnlockFinancialLedger;
   purchaseScope?: CommitmentsPurchaseRecommendationScope;
-  appliedScopeProperties?: {
-    subscriptionId?: string;
-    resourceGroupId?: string;
-    tenantId?: string;
-    managementGroupId?: string;
-  };
+  appliedScopeProperties?: CommitmentsAppliedScopeProperties;
   source?: CommitmentsSourceMetadata;
   title?: string;
   description?: string;
@@ -430,8 +594,13 @@ export interface CommitmentsPurchaseRecommendationDiagnostics {
   notes?: string[];
 }
 
+/** Native coverage denominator, independent of billed or amortized monetary basis. */
+export type CommitmentsCoverageBasis = 'on-demand-equivalent-cost' | 'instance-hours';
+
 export interface CommitmentsCoverageSummary {
   commitmentFamily: CommitmentsCommitmentFamily;
+  /** Set only from authoritative denominator evidence; absent means unknown. */
+  coverageBasis?: CommitmentsCoverageBasis;
   basis?: BenefitCostBasis;
   windowStart?: string;
   windowEnd?: string;
@@ -439,8 +608,63 @@ export interface CommitmentsCoverageSummary {
   coveredCost?: CommitmentsMoneyAmount;
   uncoveredCost?: CommitmentsMoneyAmount;
   coveragePercent?: number;
+  quality?: Partial<Record<'coveragePercent' | 'eligibleCost' | 'coveredCost' | 'uncoveredCost', CommitmentsFieldQuality>>;
   impactedResources?: CommitmentsResourceReference[];
   source?: CommitmentsSourceMetadata;
+}
+
+export type CommitmentsFieldQualityState = 'present' | 'missing' | 'partial' | 'unknown';
+
+export interface CommitmentsFieldQuality {
+  state: CommitmentsFieldQualityState;
+  reason?: string;
+}
+
+export interface CommitmentsSavingsPlanDashboard {
+  summary?: {
+    activeCount: number;
+    hourlyRunRate?: CommitmentsMoneyAmount;
+    annualizedCommitment?: CommitmentsMoneyAmount;
+    latestUtilizationPercent?: number;
+    latestCoveragePercent?: number;
+    eligibleUncoveredUsage?: CommitmentsMoneyAmount;
+    dataHealthStatus: CommitmentsFieldQualityState;
+    quality: Record<string, CommitmentsFieldQuality>;
+  };
+  runRate?: Array<{ timestamp: string; hourlyRunRate?: CommitmentsMoneyAmount }>;
+  coverageSplit?: Array<{
+    scenario?: 'current' | 'proposed' | 'excluded';
+    bucket: 'existing-covered' | 'eligible-on-demand' | 'ineligible' | 'proposed-covered' | 'unknown-attribution';
+    cost?: CommitmentsMoneyAmount;
+    percentage?: number;
+    quality?: CommitmentsFieldQuality;
+  }>;
+  utilizationSplit?: { utilized?: CommitmentsMoneyAmount; unused?: CommitmentsMoneyAmount; quality: CommitmentsFieldQuality };
+  optionComparison?: Array<{
+    optionClass?: 'starter' | 'recommended' | 'aggressive' | 'custom';
+    commitmentAmount?: CommitmentsMoneyAmount;
+    averageUtilizationPercentage?: number;
+    benefitCost?: number;
+    coveragePercentage?: number;
+    overageCost?: number;
+    savingsAmount?: number;
+    savingsPercentage?: number;
+    totalCost?: number;
+    wastageCost?: number;
+    breakevenState?: 'known' | 'insufficient-evidence' | 'not-applicable';
+    estimatedAnnualSavings?: CommitmentsMoneyAmount;
+    estimatedTermSavings?: CommitmentsMoneyAmount;
+  }>;
+  blockers?: Array<{ code: string; message: string }>;
+  freshnessStates?: Array<{
+    code: string;
+    severity: 'info' | 'warning';
+    observedAt: string;
+    message: string;
+    ageHours?: number;
+    windowHours?: number;
+    lagDays?: number;
+  }>;
 }
 
 export interface CommitmentsRiskSummary {
@@ -611,6 +835,9 @@ export type CommitmentsObsoleteCandidateType = 'underutilized' | 'coverage-drift
 export type CommitmentsSuggestedAction = 'renew' | 'let-expire' | 'exchange' | 'resize' | 'review';
 
 export interface CommitmentsObsoleteCandidate {
+  benefitAssessmentAdmission?: import('./benefitAssessmentAdmission').AzureBenefitAssessmentAdmissionV1;
+  /** Separate nonadditive exposure evidence; impactEstimate retains its legacy meaning. */
+  unusedCommitmentValue?: import('./commitmentUnusedValue').CommitmentUnusedValueEvidence;
   id: string;
   candidateType: CommitmentsObsoleteCandidateType;
   reasonCodes: string[];
@@ -619,8 +846,12 @@ export interface CommitmentsObsoleteCandidate {
   impactEstimate?: {
     amount?: number;
     currency?: string;
+    currencySymbol?: string;
     source?: 'payg-cost' | 'amortized' | 'retail' | 'unknown';
     notes?: string;
+    windowStart?: string;
+    windowEnd?: string;
+    flags?: string[];
   };
   relatedBenefitIds?: string[];
 }
@@ -671,7 +902,10 @@ export interface CommitmentsTermStrategyScenario {
   projectedGrossSavings?: number;
   projectedBreakCost?: number;
   projectedNetSavings?: number;
+  /** Net savings normalized to a 12-month comparison period. */
+  annualizedProjectedNetSavings?: number;
   breakEvenMonth?: number;
   recommended?: boolean;
+  currency?: string;
   notes?: string;
 }

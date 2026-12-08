@@ -2,7 +2,7 @@ import { SubscriptionInfoBase } from '../accounts/accounts.js';
 import { Budget } from './budgets.js';
 import { CostDetails, MiscCost } from './prices.js';
 import { Recommendation, RecommendationStats, RecommendationSummary } from './recommendations.js';
-import { ResourceByLocation, ResourceByTag, ResourcesByType } from './resources.js';
+import { ResourceByLocation, ResourcesByType } from './resources.js';
 import { SavingsPotential } from './views.js';
 export type SpendDataSource = 'billing' | 'estimated_metrics_pricing' | 'estimated_sku_pricing' | 'blended' | 'none';
 export interface SubscriptionSummaryLite {
@@ -57,8 +57,6 @@ export interface SubscriptionStats {
     recommendationsCustom: RecommendationStats;
     resourcesByLocation: ResourceByLocation[];
     resourcesByType: ResourcesByType[];
-    /** Rolling 30-day spend by effective tag value; absent when the producer does not publish tag spend. */
-    resourcesByTag?: ResourceByTag[];
     spend30Days?: number;
     spend30DaysAmortized?: number;
     spendPrevious30Days?: number;

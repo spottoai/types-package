@@ -1,3 +1,5 @@
+import type { PortalActivityLogClassification } from './activityLogAnalysis';
+
 export const PORTAL_ACTIVITY_LOG_SCHEMA_VERSION = '2026-05-02.change-monitoring-v1' as const;
 
 export const PORTAL_ACTIVITY_LOG_FILE = 'activity-logs.json' as const;
@@ -14,7 +16,24 @@ export type PortalActivityLogFeedMode = 'all-advanced' | 'changes-default' | 'se
 
 export type PortalActivityLogSuppressionReason = 'autoscale' | 'operational-lookup' | 'platform' | 'non-change';
 
+/** Committed source collection proof, independent of event classification. */
+export interface ActivityLogCollectionCoverage {
+  state: 'complete' | 'partial' | 'unavailable';
+  timeWindow: { start: string; end: string };
+  expectedRegions: string[];
+  gaps: Array<{
+    region?: string;
+    start: string;
+    end: string;
+    reason: 'not-collected' | 'coverage-gap' | 'revision-unavailable' | 'expected-regions-unavailable';
+  }>;
+  /** Total merged gap intervals, including details omitted by the 128-row bound. */
+  gapCount: number;
+  gapsTruncated: boolean;
+}
+
 export interface PortalActivityLogSource {
+  collectionCoverage?: ActivityLogCollectionCoverage;
   rawEventCount: number;
   retainedEventCount: number;
   changeCount: number;
@@ -22,9 +41,21 @@ export interface PortalActivityLogSource {
   healthCount: number;
   suppressedCount: number;
   latestRawTimestamp?: string;
+  classification?: {
+    taxonomyVersion: PortalActivityLogClassification['taxonomyVersion'];
+    classifiedRetainedEventCount: number;
+    unclassifiedRetainedEventCount: number;
+    state: 'complete' | 'partial' | 'unavailable';
+  };
 }
 
 export interface PortalActivityLogEntry {
+  /**
+   * Stable identity for the collapsed activity group within one subscription.
+   * Consumers must scope this value by subscription before using it as a
+   * cross-subscription entity or persistence key.
+   */
+  activityGroupId?: string;
   eventTimestamp: string;
   firstEventTimestamp: string;
   lastEventTimestamp: string;
@@ -55,6 +86,7 @@ export interface PortalActivityLogEntry {
   isSecuritySensitive: boolean;
   isPlatformEvent: boolean;
   importance: PortalActivityLogImportance;
+  classification?: PortalActivityLogClassification;
 }
 
 export interface PortalActivityLogSuppressedSummary {
