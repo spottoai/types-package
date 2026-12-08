@@ -156,6 +156,12 @@ const genericTableArtifact: AIChatWorkspaceArtifact = {
       externalUrl: 'https://portal.azure.com/#@/resource/subscriptions/subscription-1/resource-1',
       externalHost: 'portal.azure.com',
     },
+    'row-0:guide': {
+      kind: 'external',
+      label: 'Read the Guide',
+      externalUrl: 'https://docs.spotto.ai/docs/portal/subscription-discount',
+      externalHost: 'docs.spotto.ai',
+    },
   },
   snapshot: {
     payload: {
