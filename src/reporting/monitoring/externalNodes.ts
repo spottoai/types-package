@@ -1,10 +1,11 @@
-import type { MonitoringReportScopeData, MonitoringReportTopologyNode } from './contracts';
+import type { MonitoringReportRule, MonitoringReportScopeData, MonitoringReportTopologyNode } from './contracts';
 
 /**
  * Withholds the details of map nodes resolved in other subscriptions that the reader may not see. Each hidden node
  * becomes an opaque reference (an action group becomes `referenced` with a generic label), and findings whose rule
  * notifies a hidden action group lose the channels read from it while keeping their route state, so condition counts
- * still reconcile. Withhold the readiness aggregate because its full rule population cannot be redacted by visible row.
+ * still reconcile. Affected rule assessments become unverified. Withhold the readiness aggregate because its full
+ * rule population cannot be redacted by visible row.
  * The API passes the nodes whose scope the caller cannot view; unattended reports pass every
  * external node.
  */
@@ -37,6 +38,15 @@ export function withholdMonitoringReportNodes(report: MonitoringReportScopeData,
   const hiddenRuleIds = new Set(
     (report.rules?.rows ?? []).filter(rule => rule.actionGroupIds.some(id => hiddenNodeIds.has(id))).map(rule => rule.id)
   );
+  const rules = report.rules && {
+    ...report.rules,
+    rows: report.rules.rows.map(
+      (rule): MonitoringReportRule =>
+        rule.effectiveRouting && hiddenRuleIds.has(rule.id)
+          ? { ...rule, effectiveRouting: { state: 'unverified', reason: 'outside-authorized-scope' } }
+          : rule
+    ),
+  };
   const findings = report.findings.rows.map(finding => {
     if (finding.rule.state !== 'configured-match' || !hiddenRuleIds.has(finding.rule.ruleId) || !finding.routing.channels) return finding;
     const routing = { ...finding.routing };
@@ -45,6 +55,7 @@ export function withholdMonitoringReportNodes(report: MonitoringReportScopeData,
   });
   const scopedReport = {
     ...report,
+    ...(rules && { rules }),
     findings: { ...report.findings, rows: findings },
     topology: { ...report.topology, nodes: { ...report.topology.nodes, rows: nodes } },
   };

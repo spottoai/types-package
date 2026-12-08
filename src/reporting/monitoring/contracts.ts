@@ -167,6 +167,30 @@ export interface MonitoringReportResponseReadiness {
   };
 }
 
+export const MONITORING_REPORT_EFFECTIVE_ROUTING_GAP_REASONS = [
+  'no-action-group',
+  'action-group-not-found',
+  'action-group-disabled',
+  'action-group-no-receivers',
+  'no-effective-route',
+] as const;
+
+export const MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS = [
+  'outside-authorized-scope',
+  'cross-subscription-action-group',
+  'action-group-unreadable',
+  'rule-scope-unverified',
+  'processing-rules-unverified',
+  'mixed-target-outcomes',
+] as const;
+
+/** Routing assessment for an enabled Azure rule, including applicable alert processing rules. */
+export type MonitoringReportEffectiveRouting =
+  | { state: 'configured' }
+  | { state: 'suppressed' }
+  | { state: 'verified-gap'; reason: (typeof MONITORING_REPORT_EFFECTIVE_ROUTING_GAP_REASONS)[number] }
+  | { state: 'unverified'; reason: (typeof MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS)[number] };
+
 /** Opaque and scoped to the report. The serving application authorizes each evidence lookup. */
 export interface MonitoringReportEvidenceRef {
   source: MonitoringReportSource;
@@ -553,6 +577,8 @@ export interface MonitoringReportRule {
   scope: MonitoringReportRuleScope;
   /** Opaque Azure action group identities. Empty for AWS rules. */
   actionGroupIds: string[];
+  /** The scan's routing outcome for an enabled Azure rule definition. Omitted when the report provides no per-rule assessment. */
+  effectiveRouting?: MonitoringReportEffectiveRouting;
   /** Provider configuration and scan-time condition for a CloudWatch alarm. */
   cloudWatch?: MonitoringReportCloudWatchAlarm;
   /** Matched baseline condition identities, bounded by the rule condition limit. */
