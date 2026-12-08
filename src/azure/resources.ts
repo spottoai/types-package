@@ -70,8 +70,10 @@ export interface ResourceByLocation extends AzureNativeDiscountEligibleSpendProj
  *
  * Every published key's rows (values, the optional folded row and the optional
  * untagged row) sum to the subscription's `spend30Days` (and the matching amortized
- * and previous-window totals). Spend that matches no inventory resource counts as
- * untagged for every key.
+ * and previous-window totals). Each key lists at most 25 values per subscription.
+ * Spend on a billed resource that is not in the inventory carries the tags the
+ * company's tag rules give its id (as in the Cost Tree), otherwise it is untagged;
+ * it adds spend but not resources.
  */
 export interface ResourceByTag {
   /** Tag key in its most common casing in this subscription. */
