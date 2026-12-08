@@ -5,7 +5,7 @@ import { Budget } from './budgets.js';
 import { CostDetails, MiscCost } from './prices.js';
 import { Recommendation, RecommendationStats, RecommendationSummary } from './recommendations.js';
 import type { RecommendationSavingsUnavailableReason } from './savings.js';
-import { ResourceByLocation, ResourcesByType } from './resources.js';
+import { ResourceByLocation, ResourceByTag, ResourcesByType } from './resources.js';
 import {
   hasValidAzureNativeDiscountEligibleSpendProjectionV1,
   type AzureNativeDiscountEligibleSpendProjectionV1,
@@ -261,6 +261,8 @@ export interface SubscriptionStats {
   recommendationsCustom: RecommendationStats;
   resourcesByLocation: ResourceByLocation[];
   resourcesByType: ResourcesByType[];
+  /** Rolling 30-day spend by effective tag value; absent when the producer does not publish tag spend. */
+  resourcesByTag?: ResourceByTag[];
   /** Default customer financial view; Marketplace and unknown charges are excluded. */
   azureNativeFinancialStats?: AzureNativeSubscriptionFinancialStatsV1;
   spend30Days?: number;
