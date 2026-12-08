@@ -3,6 +3,7 @@ import {
   type MonitoringReportAlertActivity,
   type MonitoringReportPosture,
   type MonitoringReportPostureInputs,
+  type MonitoringReportPosturePolicy,
   type MonitoringReportWindow,
 } from './contracts';
 
@@ -30,8 +31,10 @@ export function monitoringReportPostureBurden(
 }
 
 /** Uses the approved critical coverage and observed firing burden axes. */
-export function deriveMonitoringReportPosture({ coverage, burden }: MonitoringReportPostureInputs): MonitoringReportPosture {
-  const policy = MONITORING_REPORT_POSTURE_POLICY;
+export function deriveMonitoringReportPosture(
+  { coverage, burden }: MonitoringReportPostureInputs,
+  policy: MonitoringReportPosturePolicy = MONITORING_REPORT_POSTURE_POLICY
+): MonitoringReportPosture {
   const hasAdequateCoverage = coverage.assessedCritical > 0 && coverage.covered === coverage.assessedCritical && coverage.unknownCriticality === 0;
   const coverageAxis = coverage.gaps > 0 ? 'limited' : hasAdequateCoverage ? 'adequate' : 'unplaced';
   const burdenAxis =
@@ -48,28 +51,32 @@ export function deriveMonitoringReportPosture({ coverage, burden }: MonitoringRe
   return { policy, coverage, burden, coverageAxis, burdenAxis, position };
 }
 
-/** A company view combines subscriptions' observed windows and takes the largest individual rule/target group. */
+/** A company view combines scopes assessed under the same policy and takes the largest individual rule/target group. */
 export function mergeMonitoringReportPostures(parts: readonly MonitoringReportPosture[]): MonitoringReportPosture | undefined {
-  if (!parts.length) return undefined;
+  const policy = parts[0]?.policy;
+  if (!policy || parts.some(part => part.policy.version !== policy.version)) return undefined;
   const sumCoverage = (key: keyof MonitoringReportPostureInputs['coverage']) => parts.reduce((sum, part) => sum + part.coverage[key], 0);
   const sumBurden = (key: keyof MonitoringReportPostureInputs['burden']) => parts.reduce((sum, part) => sum + part.burden[key], 0);
-  return deriveMonitoringReportPosture({
-    coverage: {
-      assessedCritical: sumCoverage('assessedCritical'),
-      covered: sumCoverage('covered'),
-      gaps: sumCoverage('gaps'),
-      unverified: sumCoverage('unverified'),
-      unknownCriticality: sumCoverage('unknownCriticality'),
-      deliveryTested: sumCoverage('deliveryTested'),
+  return deriveMonitoringReportPosture(
+    {
+      coverage: {
+        assessedCritical: sumCoverage('assessedCritical'),
+        covered: sumCoverage('covered'),
+        gaps: sumCoverage('gaps'),
+        unverified: sumCoverage('unverified'),
+        unknownCriticality: sumCoverage('unknownCriticality'),
+        deliveryTested: sumCoverage('deliveryTested'),
+      },
+      burden: {
+        scopeCount: sumBurden('scopeCount'),
+        observedScopeCount: sumBurden('observedScopeCount'),
+        completeWindowScopeCount: sumBurden('completeWindowScopeCount'),
+        groupableWindowScopeCount: sumBurden('groupableWindowScopeCount'),
+        observedFireCount: sumBurden('observedFireCount'),
+        busiestCompleteWindowGroupFireCount: parts.reduce((peak, part) => Math.max(peak, part.burden.busiestCompleteWindowGroupFireCount), 0),
+        ungroupedFireCount: sumBurden('ungroupedFireCount'),
+      },
     },
-    burden: {
-      scopeCount: sumBurden('scopeCount'),
-      observedScopeCount: sumBurden('observedScopeCount'),
-      completeWindowScopeCount: sumBurden('completeWindowScopeCount'),
-      groupableWindowScopeCount: sumBurden('groupableWindowScopeCount'),
-      observedFireCount: sumBurden('observedFireCount'),
-      busiestCompleteWindowGroupFireCount: parts.reduce((peak, part) => Math.max(peak, part.burden.busiestCompleteWindowGroupFireCount), 0),
-      ungroupedFireCount: sumBurden('ungroupedFireCount'),
-    },
-  });
+    policy
+  );
 }

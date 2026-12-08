@@ -17,6 +17,7 @@ export const AWS_PUBLIC_ARTIFACT_TYPES = [
   'commitments-planning',
   'relationships',
   'lifecycle',
+  'monitoring-report',
   'security-posture',
   'plugin-subscription',
   'plugin-resource',

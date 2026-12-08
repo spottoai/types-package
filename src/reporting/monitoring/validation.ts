@@ -1,3 +1,4 @@
+import { AWS_ACCOUNT_ID_PATTERN } from '../../aws/validationHelpers';
 import type { ReportBoundedRows } from '../../common/boundedRows';
 import { ProviderName } from '../../common/provider';
 import { isBoundedRows, isFiniteNumber, type JsonRecord } from '../../common/validationHelpers';
@@ -27,6 +28,9 @@ import {
 } from './detailContracts';
 import { deriveMonitoringReportPosture, monitoringReportPostureBurden } from './posture';
 import {
+  AWS_MONITORING_REPORT_CONFIGURATION_SOURCES,
+  AWS_MONITORING_REPORT_POSTURE_POLICY,
+  AWS_MONITORING_REPORT_RULE_FAMILIES,
   MONITORING_REPORT_POSTURE_POLICY,
   MONITORING_REPORT_VERIFICATION_BLOCKERS,
   MONITORING_REPORT_ACTION_GROUP_UNREAD_REASONS,
@@ -64,7 +68,6 @@ import {
   type MonitoringReportLogCriterion,
   type MonitoringReportDailyCap,
   type MonitoringReportDataCollectionInput,
-  type MonitoringReportConfigurationSource,
   type MonitoringReportEvidenceBinding,
   type MonitoringReportEvidenceRef,
   type MonitoringReportEvidence,
@@ -87,6 +90,7 @@ import {
   type MonitoringReportTopologyEdge,
   type MonitoringReportTopologyNodeKind,
   type MonitoringReportTopologyNode,
+  type MonitoringReportTopologyRouting,
   type MonitoringReportTopology,
   type MonitoringReportWorkspaceArchitecture,
   type MonitoringReportWorkspaceArchitectureRow,
@@ -95,6 +99,8 @@ import {
   type MonitoringReportResponse,
   type MonitoringReportRuleInventory,
   type MonitoringReportRouting,
+  type MonitoringReportSnsSubscriptions,
+  type MonitoringReportStoredEvidenceBinding,
   type MonitoringReportScopeData,
   type MonitoringReportConditionCounts,
   type MonitoringReportScope,
@@ -123,8 +129,11 @@ const isLabel = (value: unknown): value is string => isBoundedPlainText(value, 2
 const isExplanation = (value: unknown): value is string => isBoundedPlainText(value, 600);
 const isOptional = <T>(value: unknown, validate: (value: unknown) => value is T): value is T | undefined => value === undefined || validate(value);
 const isUnique = <T, K>(values: readonly T[], key: (value: T) => K): boolean => new Set(values.map(key)).size === values.length;
-const TARGET_KINDS = ['subscription', 'workload', 'resource'] as const;
+const TARGET_KINDS = ['subscription', 'account', 'workload', 'resource'] as const;
 const ROUTING_STATES = ['configured', 'referenced', 'missing', 'disabled', 'unverified'] as const;
+const RULE_FAMILIES = [...MONITORING_REPORT_RULE_FAMILIES, 'composite-alarms'] as const;
+const isConfigurationSource = (value: unknown): value is MonitoringReportSourceCoverage['source'] =>
+  isOneOf(value, MONITORING_REPORT_CONFIGURATION_SOURCES) || isOneOf(value, AWS_MONITORING_REPORT_CONFIGURATION_SOURCES);
 
 const isWindow = (value: unknown): value is MonitoringReportWindow =>
   hasShape(value, ['fromInclusive', 'throughExclusive']) &&
@@ -136,7 +145,10 @@ const isHistoryWindow = (value: unknown): value is MonitoringReportWindow =>
   isWindow(value) && Date.parse(value.throughExclusive) - Date.parse(value.fromInclusive) <= MAX_HISTORY_MS;
 
 const isScope = (value: unknown): value is MonitoringReportScope =>
-  hasShape(value, ['providerName', 'providerScopeId']) && value.providerName === ProviderName.Azure && isReportGuid(value.providerScopeId);
+  hasShape(value, ['providerName', 'providerScopeId']) &&
+  (value.providerName === ProviderName.Azure
+    ? isReportGuid(value.providerScopeId)
+    : value.providerName === ProviderName.Aws && typeof value.providerScopeId === 'string' && AWS_ACCOUNT_ID_PATTERN.test(value.providerScopeId));
 
 const isGeneration = (value: unknown): value is MonitoringReportEvidenceBinding['artifactGeneration'] =>
   hasShape(value, ['runId', 'generatedAt']) && isId(value.runId) && isIsoUtcTimestamp(value.generatedAt);
@@ -152,7 +164,7 @@ function isObservedCoverage(value: JsonRecord): value is JsonRecord & Monitoring
 function isSourceCoverage(value: unknown): value is MonitoringReportSourceCoverage {
   if (
     !hasShape(value, ['source', 'coverage'], ['requestedWindow', 'collection']) ||
-    !isOneOf(value.source, MONITORING_REPORT_CONFIGURATION_SOURCES) ||
+    !isConfigurationSource(value.source) ||
     !isOptional(value.requestedWindow, isWindow)
   )
     return false;
@@ -199,7 +211,7 @@ function matchesEvidenceBinding(value: MonitoringReportEvidenceBinding, expected
 function isRuleInventory(value: unknown): value is MonitoringReportRuleInventory {
   if (
     !hasShape(value, ['family'], ['inventoryCount', 'definitions']) ||
-    !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
+    !isOneOf(value.family, RULE_FAMILIES) ||
     !isOptional(value.inventoryCount, isCount)
   )
     return false;
@@ -238,7 +250,7 @@ function isResponseReadiness(value: unknown, inventory: readonly MonitoringRepor
 
 const isEvidenceRef = (value: unknown): value is MonitoringReportEvidenceRef =>
   hasShape(value, ['source', 'evidenceId']) &&
-  (value.source === 'alert-instances' || isOneOf(value.source, MONITORING_REPORT_CONFIGURATION_SOURCES)) &&
+  (value.source === 'alert-instances' || value.source === 'alarm-history' || isConfigurationSource(value.source)) &&
   isId(value.evidenceId);
 
 function isEvidence(value: unknown, minimum = 1): value is MonitoringReportEvidenceRef[] {
@@ -670,11 +682,12 @@ const isThreshold = (value: unknown): boolean =>
   (hasShape(value, ['type', 'value']) && value.type === 'static' && isFiniteNumber(value.value)) ||
   (hasShape(value, ['type', 'sensitivity']) && value.type === 'dynamic' && isOneOf(value.sensitivity, ['low', 'medium', 'high']));
 
-const SIGNAL_KIND_BY_FAMILY: Record<MonitoringReportRuleFamily, MonitoringReportRuleSignal['kind']> = {
+const SIGNAL_KIND_BY_FAMILY: Record<MonitoringReportRuleFamily, MonitoringReportRuleSignal['kind'] | undefined> = {
   'metric-rules': 'metric',
   'log-search-rules': 'log-search',
   'activity-log-rules': 'activity-log',
   'smart-detectors': 'smart-detector',
+  'composite-alarms': undefined,
 };
 
 function isMetricDimension(value: unknown): value is MonitoringReportMetricDimension {
@@ -754,7 +767,8 @@ function isRuleSignal(value: unknown): value is MonitoringReportRuleSignal {
 
 function isRuleScope(value: unknown): value is MonitoringReportRuleScope {
   if (hasShape(value, ['kind']) && value.kind === 'unknown') return true;
-  if (hasShape(value, ['kind', 'target'])) return isOneOf(value.kind, ['resource-group', 'subscription', 'workspace']) && isTarget(value.target);
+  if (hasShape(value, ['kind', 'target']))
+    return isOneOf(value.kind, ['resource-group', 'subscription', 'account', 'workspace']) && isTarget(value.target);
   return (
     hasShape(value, ['kind', 'targets', 'omittedTargetCount']) &&
     value.kind === 'resources' &&
@@ -779,7 +793,14 @@ function isSettingComparison(value: unknown): value is MonitoringReportSettingCo
   );
 }
 
-function isRuleActivity(value: unknown): value is NonNullable<MonitoringReportRule['activity']> {
+function isRuleActivity(value: unknown, aws: boolean): value is NonNullable<MonitoringReportRule['activity']> {
+  if (aws) {
+    return (
+      hasShape(value, ['firedCount'], ['knownSuppressedCount']) &&
+      isCount(value.firedCount) &&
+      (value.knownSuppressedCount === undefined || (isCount(value.knownSuppressedCount) && value.knownSuppressedCount <= value.firedCount))
+    );
+  }
   const extra = ['newCount', 'acknowledgedCount', 'activeConditionCount', 'resolvedCount', 'knownSuppressedCount'] as const;
   if (!hasShape(value, ['firedCount', 'openCount'], extra) || !isCount(value.firedCount) || !isCount(value.openCount)) return false;
   if (value.openCount > value.firedCount || extra.some(key => !isOptional(value[key], isCount))) return false;
@@ -861,7 +882,27 @@ function isRuleQualityFinding(value: unknown): value is MonitoringReportRuleQual
   }
 }
 
-function isRule(value: unknown): value is MonitoringReportRule {
+function isCloudWatchAlarm(value: unknown, generatedAt: string): boolean {
+  if (
+    !hasShape(value, [], ['currentState', 'actionsEnabled', 'notificationTargetIds', 'treatMissingData']) ||
+    !Object.keys(value).length ||
+    (value.actionsEnabled !== undefined && typeof value.actionsEnabled !== 'boolean') ||
+    (value.notificationTargetIds !== undefined && !isList(value.notificationTargetIds, LIMITS.ruleActionGroups, isId)) ||
+    (value.treatMissingData !== undefined && !isOneOf(value.treatMissingData, ['breaching', 'notBreaching', 'ignore', 'missing']))
+  )
+    return false;
+  const state = value.currentState;
+  return (
+    state === undefined ||
+    (hasShape(state, ['state', 'observedAtUtc'], ['transitionedAtUtc']) &&
+      isOneOf(state.state, ['alarm', 'ok', 'insufficient-data']) &&
+      isIsoUtcTimestamp(state.observedAtUtc) &&
+      state.observedAtUtc <= generatedAt &&
+      (state.transitionedAtUtc === undefined || (isIsoUtcTimestamp(state.transitionedAtUtc) && state.transitionedAtUtc <= state.observedAtUtc)))
+  );
+}
+
+function isRule(value: unknown, generatedAt: string, aws: boolean): value is MonitoringReportRule {
   const required = ['id', 'name', 'family', 'state', 'detail', 'scope', 'actionGroupIds', 'matchedConditionIds', 'evidence'];
   if (
     !hasShape(value, required, [
@@ -872,10 +913,11 @@ function isRule(value: unknown): value is MonitoringReportRule {
       'settingComparisons',
       'qualityFindings',
       'activity',
+      'cloudWatch',
     ]) ||
     !isId(value.id) ||
     !isLabel(value.name) ||
-    !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
+    !isOneOf(value.family, RULE_FAMILIES) ||
     !isOneOf(value.state, ['enabled', 'disabled', 'unknown']) ||
     !isOneOf(value.detail, ['definition', 'inventory-only']) ||
     !isRuleScope(value.scope) ||
@@ -887,7 +929,8 @@ function isRule(value: unknown): value is MonitoringReportRule {
     (value.resolution !== undefined &&
       (!isOneOf(value.resolution, ['automatic', 'manual']) || !isOneOf(value.family, ['metric-rules', 'log-search-rules']))) ||
     (value.muteActionsDurationSeconds !== undefined && (value.family !== 'log-search-rules' || !isSeconds(value.muteActionsDurationSeconds))) ||
-    !isOptional(value.activity, isRuleActivity)
+    (value.activity !== undefined && !isRuleActivity(value.activity, aws)) ||
+    (value.cloudWatch !== undefined && (value.detail !== 'definition' || !isCloudWatchAlarm(value.cloudWatch, generatedAt)))
   )
     return false;
   const { settingComparisons, matchedConditionIds, qualityFindings } = value;
@@ -910,9 +953,9 @@ function isRule(value: unknown): value is MonitoringReportRule {
         if (finding.kind === 'duplicate-detection') return !finding.relatedRuleIds.rows.includes(value.id as string);
         if (finding.kind === 'low-severity-interruptive-route') return value.severity === finding.severity;
         if (finding.kind === 'automatic-resolution-disabled') return value.resolution === 'manual';
-        if (finding.kind === 'mostly-short-lived') return isRuleActivity(value.activity) && value.activity.firedCount === finding.firedCount;
+        if (finding.kind === 'mostly-short-lived') return isRuleActivity(value.activity, aws) && value.activity.firedCount === finding.firedCount;
         if (finding.kind === 'administrative-alert-recurrence')
-          return value.family === 'activity-log-rules' && isRuleActivity(value.activity) && value.activity.firedCount >= finding.firedCount;
+          return value.family === 'activity-log-rules' && isRuleActivity(value.activity, aws) && value.activity.firedCount >= finding.firedCount;
         return !('affectedCriteriaCount' in finding) || value.family === 'log-search-rules';
       }))
   )
@@ -941,7 +984,7 @@ function isCondition(value: unknown): value is MonitoringReportCondition {
     ) ||
     !isId(value.id) ||
     !isLabel(value.title) ||
-    !isOneOf(value.family, MONITORING_REPORT_RULE_FAMILIES) ||
+    !isOneOf(value.family, RULE_FAMILIES) ||
     !isExplanation(value.detects) ||
     !isExplanation(value.importance) ||
     !isOneOf(value.defaultCriticality, ['critical', 'non-critical']) ||
@@ -952,7 +995,7 @@ function isCondition(value: unknown): value is MonitoringReportCondition {
     return false;
   const { appliesTo, recommended, family } = value;
   const validScope =
-    (hasShape(appliesTo, ['kind']) && appliesTo.kind === 'subscription') ||
+    (hasShape(appliesTo, ['kind']) && isOneOf(appliesTo.kind, ['subscription', 'account'])) ||
     (hasShape(appliesTo, ['kind', 'resourceTypes']) &&
       appliesTo.kind === 'resource-types' &&
       isList(appliesTo.resourceTypes, LIMITS.conditionResourceTypes, isResourceType, 1));
@@ -1021,6 +1064,7 @@ function sharesAlertObservation(openAlerts: MonitoringReportOpenAlerts, activity
 
 const NODE_FIELDS: Record<MonitoringReportTopologyNodeKind, { required: string[]; optional: string[] }> = {
   subscription: { required: [], optional: [] },
+  account: { required: [], optional: [] },
   resource: { required: ['pathState'], optional: ['resourceType', 'monitoringAgent'] },
   'resource-group': { required: ['pathState', 'resourceType', 'members'], optional: ['monitoringAgent'] },
   'telemetry-component': { required: [], optional: ['resourceType', 'applicationInsightsSettings'] },
@@ -1029,6 +1073,7 @@ const NODE_FIELDS: Record<MonitoringReportTopologyNodeKind, { required: string[]
   'diagnostic-destination': { required: ['destinationKind'], optional: ['resourceType'] },
   'alert-rule': { required: [], optional: ['ruleId'] },
   'action-group': { required: ['routing'], optional: ['receivers'] },
+  'sns-topic': { required: ['routing'], optional: ['subscriptions'] },
 };
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -1097,23 +1142,30 @@ function isActionGroupReceiver(value: unknown): value is MonitoringReportActionG
   );
 }
 
+function isChannelCounts(value: unknown): value is MonitoringReportSnsSubscriptions['channels'] {
+  return (
+    isList(
+      value,
+      MONITORING_REPORT_CHANNELS.length,
+      (row): row is MonitoringReportSnsSubscriptions['channels'][number] =>
+        hasShape(row, ['channel', 'count']) && isOneOf(row.channel, MONITORING_REPORT_CHANNELS) && isCount(row.count) && row.count > 0
+    ) && isUnique(value, row => row.channel)
+  );
+}
+
+function isSnsSubscriptions(value: unknown): boolean {
+  return (
+    hasShape(value, ['confirmedCount', 'channels']) &&
+    isCount(value.confirmedCount) &&
+    isChannelCounts(value.channels) &&
+    value.channels.reduce((sum, { count }) => sum + count, 0) === value.confirmedCount
+  );
+}
+
 function isReceiverData(value: unknown): boolean {
   if (!hasShape(value, ['counts'], ['details'])) return false;
   const { counts, details } = value;
-  if (
-    !isList(
-      counts,
-      MONITORING_REPORT_CHANNELS.length,
-      (
-        row
-      ): row is {
-        channel: (typeof MONITORING_REPORT_CHANNELS)[number];
-        count: number;
-      } => hasShape(row, ['channel', 'count']) && isOneOf(row.channel, MONITORING_REPORT_CHANNELS) && isCount(row.count) && row.count > 0
-    ) ||
-    !isUnique(counts, row => row.channel)
-  )
-    return false;
+  if (!isChannelCounts(counts)) return false;
   const total = counts.reduce((sum, { count }) => sum + count, 0);
   if (!isCount(total)) return false;
   if (details === undefined) return true;
@@ -1385,7 +1437,7 @@ function isDataCollectionInput(value: unknown): value is MonitoringReportDataCol
   );
 }
 
-function isTopologyRouting(value: unknown): boolean {
+function isTopologyRouting(value: unknown): value is MonitoringReportTopologyRouting {
   if (!hasShape(value, ['state'], ['channels', 'reason']) || !isOneOf(value.state, ['configured', 'referenced', 'disabled', 'unverified']))
     return false;
   const { state, channels, reason } = value;
@@ -1426,6 +1478,12 @@ function isTopologyNode(value: unknown, generatedAt: string): value is Monitorin
       );
     case 'action-group':
       return isTopologyRouting(value.routing) && (value.receivers === undefined || hasDetail(value.receivers, generatedAt, isReceiverData));
+    case 'sns-topic': {
+      if (!isTopologyRouting(value.routing)) return false;
+      if (value.routing.state === 'referenced' || value.routing.reason === 'outside-authorized-scope')
+        return value.label === 'SNS topic' && value.subscriptions === undefined;
+      return value.subscriptions === undefined || hasDetail(value.subscriptions, generatedAt, isSnsSubscriptions);
+    }
     case 'workspace':
       return value.workspaceSettings === undefined || isWorkspaceSettings(value.workspaceSettings, generatedAt);
     case 'telemetry-component':
@@ -1452,19 +1510,21 @@ const EDGE_ENDPOINTS: Record<MonitoringReportTopologyEdgeKind, [MonitoringReport
   ],
   'collected-by': [['resource', 'resource-group'], ['data-collection-rule']],
   'stores-in': [['telemetry-component', 'data-collection-rule'], ['workspace']],
-  watches: [['alert-rule'], ['subscription', 'resource', 'resource-group', 'telemetry-component', 'workspace']],
+  watches: [['alert-rule'], ['subscription', 'account', 'resource', 'resource-group', 'telemetry-component', 'workspace']],
   queries: [['alert-rule'], ['workspace', 'telemetry-component']],
-  notifies: [['alert-rule'], ['action-group']],
+  notifies: [['alert-rule'], ['action-group', 'sns-topic']],
+  'depends-on': [['alert-rule'], ['alert-rule']],
 };
 
-const EDGE_SOURCES: Record<MonitoringReportTopologyEdgeKind, readonly MonitoringReportConfigurationSource[]> = {
+const EDGE_SOURCES: Record<MonitoringReportTopologyEdgeKind, readonly MonitoringReportSourceCoverage['source'][]> = {
   'sends-telemetry': ['telemetry'],
   'sends-logs': ['diagnostic-settings'],
   'collected-by': ['data-collection-associations'],
   'stores-in': ['telemetry', 'data-collection-associations'],
   watches: MONITORING_REPORT_RULE_FAMILIES,
   queries: ['log-search-rules'],
-  notifies: MONITORING_REPORT_RULE_FAMILIES,
+  notifies: RULE_FAMILIES,
+  'depends-on': ['composite-alarms'],
 };
 
 function isTopologyEdge(value: unknown): value is MonitoringReportTopologyEdge {
@@ -1476,7 +1536,7 @@ function isTopologyEdge(value: unknown): value is MonitoringReportTopologyEdge {
     value.from === value.to ||
     !isOneOf(value.kind, MONITORING_REPORT_TOPOLOGY_EDGE_KINDS) ||
     !isOneOf(value.evidence, ['configured', 'observed', 'inferred']) ||
-    !isOneOf(value.source, MONITORING_REPORT_CONFIGURATION_SOURCES)
+    !isConfigurationSource(value.source)
   )
     return false;
   const { kind, evidence, source } = value;
@@ -1645,15 +1705,17 @@ function isPreviousScan(
 function isScopePosture(
   value: unknown,
   data: Pick<MonitoringReportScopeData, 'activity' | 'criticalConditions'>,
-  window: MonitoringReportWindow
+  window: MonitoringReportWindow,
+  provider: ProviderName
 ): boolean {
   if (!hasShape(value, ['policy', 'coverage', 'burden', 'coverageAxis', 'burdenAxis', 'position'])) return false;
   const { policy, coverage, burden } = value;
+  const expectedPolicy = provider === ProviderName.Aws ? AWS_MONITORING_REPORT_POSTURE_POLICY : MONITORING_REPORT_POSTURE_POLICY;
   if (
     !hasShape(policy, ['version', 'windowDays', 'reviewFireCount']) ||
-    policy.version !== MONITORING_REPORT_POSTURE_POLICY.version ||
-    policy.windowDays !== MONITORING_REPORT_POSTURE_POLICY.windowDays ||
-    policy.reviewFireCount !== MONITORING_REPORT_POSTURE_POLICY.reviewFireCount ||
+    policy.version !== expectedPolicy.version ||
+    policy.windowDays !== expectedPolicy.windowDays ||
+    policy.reviewFireCount !== expectedPolicy.reviewFireCount ||
     !hasShape(coverage, ['assessedCritical', 'covered', 'gaps', 'unverified', 'unknownCriticality', 'deliveryTested']) ||
     !isCount(coverage.assessedCritical) ||
     !isCount(coverage.covered) ||
@@ -1678,19 +1740,27 @@ function isScopePosture(
   const keys = Object.keys(expectedBurden) as (keyof typeof expectedBurden)[];
   if (!hasShape(burden, keys) || keys.some(key => burden[key] !== expectedBurden[key])) return false;
   const { assessedCritical, covered, gaps, unverified, unknownCriticality, deliveryTested } = coverage;
-  const axes = deriveMonitoringReportPosture({
-    coverage: { assessedCritical, covered, gaps, unverified, unknownCriticality, deliveryTested },
-    burden: expectedBurden,
-  });
+  const axes = deriveMonitoringReportPosture(
+    {
+      coverage: { assessedCritical, covered, gaps, unverified, unknownCriticality, deliveryTested },
+      burden: expectedBurden,
+    },
+    expectedPolicy
+  );
   return axes.coverageAxis === value.coverageAxis && axes.burdenAxis === value.burdenAxis && axes.position === value.position;
 }
 
 function isScopeData(
   value: unknown,
   window: MonitoringReportWindow,
-  generation: MonitoringReportEvidenceBinding['artifactGeneration']
+  generation: MonitoringReportEvidenceBinding['artifactGeneration'],
+  provider: ProviderName
 ): value is MonitoringReportScopeData {
   const { generatedAt } = generation;
+  const aws = provider === ProviderName.Aws;
+  const allowedSources = aws ? AWS_MONITORING_REPORT_CONFIGURATION_SOURCES : MONITORING_REPORT_CONFIGURATION_SOURCES;
+  const allowedFamilies = aws ? AWS_MONITORING_REPORT_RULE_FAMILIES : MONITORING_REPORT_RULE_FAMILIES;
+  const historySource = aws ? 'alarm-history' : 'alert-instances';
   if (
     !hasShape(
       value,
@@ -1728,7 +1798,8 @@ function isScopeData(
   } = value;
   if (
     (conditions !== undefined && (!isRows(conditions, LIMITS.conditions, isCondition) || !isUnique(conditions.rows, row => row.id))) ||
-    (rules !== undefined && (!isRows(rules, LIMITS.rules, isRule) || !isUnique(rules.rows, row => row.id))) ||
+    (rules !== undefined &&
+      (!isRows(rules, LIMITS.rules, (row): row is MonitoringReportRule => isRule(row, generatedAt, aws)) || !isUnique(rules.rows, row => row.id))) ||
     (openAlerts !== undefined && !isOpenAlerts(openAlerts, window)) ||
     (topology !== undefined && !isTopology(topology, generatedAt)) ||
     (workspaceArchitecture !== undefined && !isWorkspaceArchitecture(workspaceArchitecture)) ||
@@ -1737,14 +1808,16 @@ function isScopeData(
     return false;
   if (
     !Array.isArray(sources) ||
-    sources.length > MONITORING_REPORT_CONFIGURATION_SOURCES.length ||
+    sources.length > allowedSources.length ||
     sources.includes(undefined) ||
     !sources.every(isSourceCoverage) ||
+    !sources.every(row => isOneOf(row.source, allowedSources) && (!aws || row.collection === undefined)) ||
     !isUnique(sources, row => row.source) ||
     !Array.isArray(ruleInventory) ||
-    ruleInventory.length > MONITORING_REPORT_RULE_FAMILIES.length ||
+    ruleInventory.length > allowedFamilies.length ||
     ruleInventory.includes(undefined) ||
     !ruleInventory.every(isRuleInventory) ||
+    !ruleInventory.every(row => isOneOf(row.family, allowedFamilies)) ||
     !isUnique(ruleInventory, row => row.family) ||
     (value.responseReadiness !== undefined && !isResponseReadiness(value.responseReadiness, ruleInventory)) ||
     !isConditionCounts(criticalConditions) ||
@@ -1752,11 +1825,54 @@ function isScopeData(
     !isRows(actions, LIMITS.actions, isAction) ||
     !isRows(costs, LIMITS.costs, isCost) ||
     !isActivity(activity, window) ||
-    (value.posture !== undefined && !isScopePosture(value.posture, { activity, criticalConditions }, window)) ||
+    (value.posture !== undefined && !isScopePosture(value.posture, { activity, criticalConditions }, window, provider)) ||
     (value.previousScan !== undefined &&
       (!isPlainRecord(value.previousScan) ||
         (value.previousScan.coverageSummary !== undefined && value.coverageSummary === undefined) ||
         !isPreviousScan(value.previousScan, generation, activity)))
+  )
+    return false;
+  const matchesTarget = (target: MonitoringReportTarget) => target.kind !== (aws ? 'subscription' : 'account');
+  if (
+    (aws && (openAlerts !== undefined || workspaceArchitecture !== undefined || processingRules !== undefined)) ||
+    (aws && activity.observedAtUtc !== undefined && (activity.openResponseCount !== undefined || activity.activeConditionCount !== undefined)) ||
+    (aws &&
+      ruleInventory.some(
+        row => row.definitions?.enabledWithoutActionGroup !== undefined || row.definitions?.enabledWithUnknownActionGroups !== undefined
+      )) ||
+    conditions?.rows.some(
+      condition =>
+        !isOneOf(condition.family, allowedFamilies) ||
+        condition.appliesTo.kind === (aws ? 'subscription' : 'account') ||
+        (aws && condition.reference.catalog === 'amba')
+    ) ||
+    rules?.rows.some(rule => {
+      if (!isOneOf(rule.family, allowedFamilies)) return true;
+      const { scope, cloudWatch } = rule;
+      if (scope.kind === 'resources' && !scope.targets.every(matchesTarget)) return true;
+      if ('target' in scope && !matchesTarget(scope.target)) return true;
+      if (!aws) return cloudWatch !== undefined || scope.kind === 'account';
+      return (
+        rule.actionGroupIds.length > 0 ||
+        rule.resolution !== undefined ||
+        scope.kind === 'subscription' ||
+        scope.kind === 'resource-group' ||
+        scope.kind === 'workspace' ||
+        (scope.kind === 'account' && scope.target.kind !== 'account') ||
+        (cloudWatch?.treatMissingData !== undefined && rule.family === 'composite-alarms')
+      );
+    }) ||
+    !findings.rows.every(({ target, routing }) => matchesTarget(target) && (!aws || routing.processingRuleIds === undefined)) ||
+    !actions.rows.every(({ target }) => matchesTarget(target)) ||
+    (activity.observedAtUtc !== undefined &&
+      (!activity.ruleTargetGroups.rows.every(({ target }) => matchesTarget(target)) ||
+        activity.changeAssociations?.rows.some(({ target }) => !matchesTarget(target)))) ||
+    (openAlerts?.observedAtUtc !== undefined && !openAlerts.alerts.rows.every(({ target }) => matchesTarget(target))) ||
+    topology?.nodes.rows.some(node =>
+      aws
+        ? !isOneOf(node.kind, ['account', 'resource', 'resource-group', 'alert-rule', 'sns-topic'])
+        : node.kind === 'account' || node.kind === 'sns-topic'
+    )
   )
     return false;
   if (value.coverageSummary !== undefined) {
@@ -1772,7 +1888,11 @@ function isScopeData(
   }
   const sourceCoverage = new Map(sources.map(row => [row.source, row.coverage]));
   const knownEvidenceSources = (row: { evidence: MonitoringReportEvidenceRef[] }) =>
-    row.evidence.every(ref => ref.source === 'alert-instances' || sourceCoverage.has(ref.source));
+    row.evidence.every(ref => {
+      if (ref.source === 'alert-instances') return !aws;
+      if (ref.source === 'alarm-history') return aws && activity.observedAtUtc !== undefined;
+      return sourceCoverage.has(ref.source);
+    });
   const hasObservation = (source: MonitoringReportSourceCoverage['source']) => sourceCoverage.get(source)?.observedAtUtc !== undefined;
   const workspaceActionIds = new Set(workspaceArchitecture?.actions.rows.map(({ id }) => id));
   const pricedIngestionScenarios = new Set(
@@ -1806,7 +1926,7 @@ function isScopeData(
     actions.rows.every(action => {
       if (!knownEvidenceSources(action)) return false;
       if (action.kind !== 'tune-alert' && action.kind !== 'remove-alert') return true;
-      return activity.state === 'complete' && action.evidence.some(ref => ref.source === 'alert-instances');
+      return activity.state === 'complete' && action.evidence.some(ref => ref.source === historySource);
     }) &&
     (openAlerts === undefined || sharesAlertObservation(openAlerts, activity)) &&
     (processingRules?.data === undefined || hasObservation('processing-rules')) &&
@@ -1885,6 +2005,17 @@ function isConsistentMapAndRules(
     topology &&
     (!topology.edges.rows.every(edge => hasObservation(edge.source)) ||
       !topology.nodes.rows.every(node => {
+        if (node.kind === 'sns-topic') {
+          const { subscriptions, routing } = node;
+          if (subscriptions?.data !== undefined && !hasObservation('sns-topics')) return false;
+          if (routing.state !== 'configured') return true;
+          const channels = subscriptions?.data?.channels;
+          return (
+            subscriptions?.coverage.state !== 'stale' &&
+            channels !== undefined &&
+            routing.channels.every(channel => channels.some(row => row.channel === channel))
+          );
+        }
         if (node.kind !== 'action-group') return true;
         const { receivers, routing } = node;
         const counts = receivers?.data?.counts;
@@ -1909,6 +2040,7 @@ function isConsistentMapAndRules(
   const rulesById = new Map(rules.rows.map(rule => [rule.id, rule]));
   const ruleOmitted = rules.omittedCount > 0;
   const resolvesRule = (ruleId: string | undefined) => ruleId === undefined || rulesById.has(ruleId) || ruleOmitted;
+  const nodesById = new Map(topology?.nodes.rows.map(node => [node.id, node.kind]));
   return (
     findings.every(finding => {
       if (finding.rule.state !== 'configured-match') return true;
@@ -1920,6 +2052,13 @@ function isConsistentMapAndRules(
         (rule.matchedConditionIds.length === LIMITS.ruleConditions || rule.matchedConditionIds.includes(finding.conditionId))
       );
     }) &&
+    (topology === undefined ||
+      rules.rows.every(rule =>
+        (rule.cloudWatch?.notificationTargetIds ?? []).every(id => {
+          const kind = nodesById.get(id);
+          return kind === 'sns-topic' || (kind === undefined && topology.nodes.omittedCount > 0);
+        })
+      )) &&
     (!topology || topology.nodes.rows.every(node => node.kind !== 'alert-rule' || resolvesRule(node.ruleId))) &&
     (openAlerts?.observedAtUtc === undefined || openAlerts.alerts.rows.every(alert => resolvesRule(alert.ruleId)))
   );
@@ -1937,6 +2076,7 @@ function isDetailArtifact(
     value.schemaVersion === MONITORING_REPORT_DETAIL_SCHEMA_VERSION &&
     isId(value.companyId) &&
     isScope(value.scope) &&
+    value.scope.providerName === ProviderName.Azure &&
     isGeneration(value.artifactGeneration) &&
     isHistoryWindow(value.window) &&
     matchesEvidenceBinding({ companyId: value.companyId, scope: value.scope, artifactGeneration: value.artifactGeneration }, expected) &&
@@ -2151,6 +2291,7 @@ export function isMonitoringLiveOpenAlertsResponse(value: unknown): value is Mon
     value.schemaVersion !== MONITORING_REPORT_SCHEMA_VERSION ||
     !isId(value.companyId) ||
     !isScope(value.scope) ||
+    value.scope.providerName !== ProviderName.Azure ||
     !isHistoryWindow(value.window) ||
     !isOpenAlerts(value.openAlerts, value.window, value.origin === 'scan')
   )
@@ -2164,9 +2305,9 @@ export function isMonitoringLiveOpenAlertsResponse(value: unknown): value is Mon
 }
 
 /** Validates stored evidence. Pass the trusted read binding to verify identity as well as shape. */
-export function isMonitoringReportEvidence(value: unknown, expected?: MonitoringReportEvidenceBinding): value is MonitoringReportEvidence {
+export function isMonitoringReportEvidence(value: unknown, expected?: MonitoringReportStoredEvidenceBinding): value is MonitoringReportEvidence {
   if (
-    !hasShape(value, ['schemaVersion', 'companyId', 'scope', 'artifactGeneration', 'window', 'report'], ['externalTopologyScopes']) ||
+    !hasShape(value, ['schemaVersion', 'companyId', 'scope', 'artifactGeneration', 'window', 'report'], ['externalTopologyScopes', 'awsBinding']) ||
     value.schemaVersion !== MONITORING_REPORT_SCHEMA_VERSION ||
     !isId(value.companyId) ||
     !isScope(value.scope) ||
@@ -2178,7 +2319,19 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
   if (expected && !matchesEvidenceBinding({ companyId: value.companyId, scope: value.scope, artifactGeneration: value.artifactGeneration }, expected))
     return false;
 
-  if (!isScopeData(value.report, value.window, value.artifactGeneration)) return false;
+  if (!isScopeData(value.report, value.window, value.artifactGeneration, value.scope.providerName)) return false;
+  if (value.scope.providerName === ProviderName.Aws) {
+    return (
+      !Object.prototype.hasOwnProperty.call(value, 'externalTopologyScopes') &&
+      hasShape(value.awsBinding, ['cloudAccountId', 'incarnationId']) &&
+      isId(value.awsBinding.cloudAccountId) &&
+      isId(value.awsBinding.incarnationId) &&
+      (expected === undefined ||
+        (value.awsBinding.cloudAccountId === expected.awsBinding?.cloudAccountId &&
+          value.awsBinding.incarnationId === expected.awsBinding.incarnationId))
+    );
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'awsBinding')) return false;
   if (value.externalTopologyScopes === undefined) return true;
   const topology = value.report.topology;
   if (!topology) return false;
@@ -2197,6 +2350,7 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
         nodeIds.has(entry.nodeId) &&
         !workspaceArchitectureIds.has(entry.nodeId) &&
         isScope(entry.scope) &&
+        entry.scope.providerName === ProviderName.Azure &&
         entry.scope.providerScopeId.toLowerCase() !== reportScopeId
     ) && isUnique(value.externalTopologyScopes, entry => entry.nodeId)
   );
@@ -2225,8 +2379,8 @@ export function isMonitoringReportResponse(value: unknown): value is MonitoringR
         result.state === 'available' &&
         isScope(result.scope) &&
         isGeneration(result.artifactGeneration) &&
-        isScopeData(result.report, window, result.artifactGeneration)
+        isScopeData(result.report, window, result.artifactGeneration, result.scope.providerName)
       );
-    }) && isUnique(value.results, result => result.scope.providerScopeId.toLowerCase())
+    }) && isUnique(value.results, result => `${result.scope.providerName}:${result.scope.providerScopeId.toLowerCase()}`)
   );
 }

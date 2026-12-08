@@ -1,4 +1,5 @@
 import {
+  ProviderName,
   isMonitoringReportEvidence,
   isMonitoringReportDetailIndex,
   isMonitoringReportDetailPage,
@@ -19,11 +20,28 @@ import {
   type MonitoringReportAlertActivity,
   type MonitoringReportCost,
   type MonitoringReportEvidence,
+  type MonitoringReportStoredEvidenceBinding,
   type MonitoringReportResponse,
   type MonitoringReportRouting,
 } from '../../index';
 
 declare const received: unknown;
+
+const awsStoredBinding: MonitoringReportStoredEvidenceBinding = {
+  companyId: 'comp-example',
+  scope: { providerName: ProviderName.Aws, providerScopeId: '012345678901' },
+  artifactGeneration: { runId: 'aws-monitoring-run', generatedAt: '2026-12-08T00:05:00.000Z' },
+  awsBinding: { cloudAccountId: 'connection-example', incarnationId: 'incarnation-example' },
+};
+
+// @ts-expect-error Stored AWS evidence binds to the active connection and incarnation.
+const missingAwsBinding: MonitoringReportStoredEvidenceBinding = {
+  companyId: awsStoredBinding.companyId,
+  scope: awsStoredBinding.scope,
+  artifactGeneration: awsStoredBinding.artifactGeneration,
+};
+
+void missingAwsBinding;
 
 if (isMonitoringReportEvidence(received)) {
   const report: MonitoringReportEvidence = received;

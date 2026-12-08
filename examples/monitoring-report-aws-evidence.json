@@ -1,0 +1,487 @@
+{
+  "schemaVersion": 1,
+  "companyId": "comp-example",
+  "scope": {
+    "providerName": "aws",
+    "providerScopeId": "012345678901"
+  },
+  "artifactGeneration": {
+    "runId": "aws-monitoring-run",
+    "generatedAt": "2026-12-08T00:05:00.000Z"
+  },
+  "awsBinding": {
+    "cloudAccountId": "connection-example",
+    "incarnationId": "incarnation-example"
+  },
+  "window": {
+    "fromInclusive": "2026-11-08T00:00:00.000Z",
+    "throughExclusive": "2026-12-08T00:00:00.000Z"
+  },
+  "report": {
+    "baselineVersion": "aws-cloudwatch-baseline-v1",
+    "sources": [
+      {
+        "source": "inventory",
+        "coverage": {
+          "state": "complete",
+          "observedAtUtc": "2026-12-08T00:03:00.000Z",
+          "generationId": "monitoring-capture-aws"
+        }
+      },
+      {
+        "source": "metric-rules",
+        "coverage": {
+          "state": "complete",
+          "observedAtUtc": "2026-12-08T00:03:00.000Z",
+          "generationId": "monitoring-capture-aws"
+        }
+      },
+      {
+        "source": "composite-alarms",
+        "coverage": {
+          "state": "complete",
+          "observedAtUtc": "2026-12-08T00:03:00.000Z",
+          "generationId": "monitoring-capture-aws"
+        }
+      },
+      {
+        "source": "sns-topics",
+        "coverage": {
+          "state": "complete",
+          "observedAtUtc": "2026-12-08T00:03:00.000Z",
+          "generationId": "monitoring-capture-aws"
+        }
+      }
+    ],
+    "ruleInventory": [
+      {
+        "family": "metric-rules",
+        "inventoryCount": 1,
+        "definitions": {
+          "enabled": 1,
+          "disabled": 0,
+          "stateUnknown": 0
+        }
+      },
+      {
+        "family": "composite-alarms",
+        "inventoryCount": 1,
+        "definitions": {
+          "enabled": 1,
+          "disabled": 0,
+          "stateUnknown": 0
+        }
+      }
+    ],
+    "criticalConditions": {
+      "assessedCritical": 1,
+      "configuredMatches": 1,
+      "verifiedGaps": 0,
+      "unverified": 0,
+      "configuredRoutes": 0,
+      "verifiedRouteGaps": 0,
+      "deliveryVerified": 0,
+      "deliveryTested": 0,
+      "unknownCriticality": 0
+    },
+    "findings": {
+      "totalCount": 1,
+      "omittedCount": 0,
+      "rows": [
+        {
+          "id": "check-example-instance",
+          "conditionId": "ec2-status-check",
+          "title": "EC2 instance status checks",
+          "target": {
+            "kind": "resource",
+            "id": "example-instance",
+            "label": "Example EC2 instance"
+          },
+          "criticality": "critical",
+          "environment": {
+            "value": "production",
+            "source": "approved-tag"
+          },
+          "rule": {
+            "state": "configured-match",
+            "ruleId": "metric-alarm"
+          },
+          "telemetry": {
+            "path": "configured",
+            "flow": {
+              "state": "unverified"
+            }
+          },
+          "routing": {
+            "state": "unverified",
+            "suppression": "unknown",
+            "delivery": {
+              "state": "unverified"
+            }
+          },
+          "evidence": [
+            {
+              "source": "inventory",
+              "evidenceId": "example-instance"
+            },
+            {
+              "source": "metric-rules",
+              "evidenceId": "metric-alarm"
+            }
+          ]
+        }
+      ]
+    },
+    "actions": {
+      "totalCount": 0,
+      "omittedCount": 0,
+      "rows": []
+    },
+    "activity": {
+      "state": "partial",
+      "reason": "incomplete",
+      "observedAtUtc": "2026-12-08T00:03:00.000Z",
+      "generationId": "alarm-history-aws",
+      "observedWindow": {
+        "fromInclusive": "2026-11-09T00:00:00.000Z",
+        "throughExclusive": "2026-12-08T00:00:00.000Z"
+      },
+      "firedCount": 0,
+      "unmatchedRuleCount": 0,
+      "ungroupedFireCount": 0,
+      "byDay": [],
+      "bySeverity": [],
+      "ruleTargetGroups": {
+        "totalCount": 0,
+        "omittedCount": 0,
+        "rows": []
+      }
+    },
+    "costs": {
+      "totalCount": 0,
+      "omittedCount": 0,
+      "rows": []
+    },
+    "coverageSummary": {
+      "configuredMatches": 1,
+      "verifiedGaps": 0,
+      "unverified": 0
+    },
+    "responseReadiness": {
+      "enabledRules": {
+        "totalCount": 2,
+        "configured": 1,
+        "verifiedGaps": 0,
+        "suppressed": 0,
+        "unverified": 1
+      }
+    },
+    "posture": {
+      "policy": {
+        "version": "aws-monitoring-posture-v1",
+        "windowDays": 30,
+        "reviewFireCount": 10
+      },
+      "coverage": {
+        "assessedCritical": 1,
+        "covered": 0,
+        "gaps": 0,
+        "unverified": 1,
+        "unknownCriticality": 0,
+        "deliveryTested": 0
+      },
+      "burden": {
+        "scopeCount": 1,
+        "observedScopeCount": 1,
+        "completeWindowScopeCount": 0,
+        "groupableWindowScopeCount": 0,
+        "observedFireCount": 0,
+        "busiestCompleteWindowGroupFireCount": 0,
+        "ungroupedFireCount": 0
+      },
+      "coverageAxis": "unplaced",
+      "burdenAxis": "unplaced",
+      "position": "unplaced"
+    },
+    "conditions": {
+      "totalCount": 1,
+      "omittedCount": 0,
+      "rows": [
+        {
+          "id": "ec2-status-check",
+          "title": "EC2 instance status checks",
+          "family": "metric-rules",
+          "appliesTo": {
+            "kind": "resource-types",
+            "resourceTypes": ["aws/ec2/instance"]
+          },
+          "detects": "The instance or its underlying host fails an EC2 status check.",
+          "importance": "A failed status check can indicate an unavailable workload.",
+          "defaultCriticality": "critical",
+          "defaultSeverity": "sev2",
+          "reference": {
+            "catalog": "spotto",
+            "id": "ec2-status-check"
+          },
+          "recommended": {
+            "kind": "metric",
+            "criteria": {
+              "totalCount": 1,
+              "omittedCount": 0,
+              "rows": [
+                {
+                  "metricName": "StatusCheckFailed",
+                  "metricNamespace": "AWS/EC2",
+                  "aggregation": "Maximum",
+                  "operator": "ge",
+                  "threshold": {
+                    "type": "static",
+                    "value": 1
+                  },
+                  "failingPeriods": {
+                    "violations": 2,
+                    "periods": 2
+                  },
+                  "dimensions": {
+                    "totalCount": 1,
+                    "omittedCount": 0,
+                    "rows": [
+                      {
+                        "name": "InstanceId",
+                        "operator": "include",
+                        "values": {
+                          "totalCount": 1,
+                          "omittedCount": 0,
+                          "rows": ["i-0123456789abcdef0"]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "windowSeconds": 120,
+            "frequencySeconds": 60
+          }
+        }
+      ]
+    },
+    "rules": {
+      "totalCount": 2,
+      "omittedCount": 0,
+      "rows": [
+        {
+          "id": "metric-alarm",
+          "name": "Instance status check",
+          "family": "metric-rules",
+          "state": "enabled",
+          "detail": "definition",
+          "signal": {
+            "kind": "metric",
+            "criteria": {
+              "totalCount": 1,
+              "omittedCount": 0,
+              "rows": [
+                {
+                  "metricName": "StatusCheckFailed",
+                  "metricNamespace": "AWS/EC2",
+                  "aggregation": "Maximum",
+                  "operator": "ge",
+                  "threshold": {
+                    "type": "static",
+                    "value": 1
+                  },
+                  "failingPeriods": {
+                    "violations": 2,
+                    "periods": 2
+                  },
+                  "dimensions": {
+                    "totalCount": 1,
+                    "omittedCount": 0,
+                    "rows": [
+                      {
+                        "name": "InstanceId",
+                        "operator": "include",
+                        "values": {
+                          "totalCount": 1,
+                          "omittedCount": 0,
+                          "rows": ["i-0123456789abcdef0"]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "windowSeconds": 120,
+            "frequencySeconds": 60
+          },
+          "scope": {
+            "kind": "resources",
+            "targets": [
+              {
+                "kind": "resource",
+                "id": "example-instance",
+                "label": "Example EC2 instance"
+              }
+            ],
+            "omittedTargetCount": 0
+          },
+          "actionGroupIds": [],
+          "matchedConditionIds": ["ec2-status-check"],
+          "cloudWatch": {
+            "actionsEnabled": false,
+            "notificationTargetIds": [],
+            "treatMissingData": "missing",
+            "currentState": {
+              "state": "alarm",
+              "observedAtUtc": "2026-12-08T00:03:00.000Z",
+              "transitionedAtUtc": "2026-11-04T10:00:00.000Z"
+            }
+          },
+          "evidence": [
+            {
+              "source": "metric-rules",
+              "evidenceId": "metric-alarm"
+            }
+          ]
+        },
+        {
+          "id": "composite-alarm",
+          "name": "Workload availability",
+          "family": "composite-alarms",
+          "state": "enabled",
+          "detail": "definition",
+          "scope": {
+            "kind": "account",
+            "target": {
+              "kind": "account",
+              "id": "012345678901",
+              "label": "Example AWS account"
+            }
+          },
+          "actionGroupIds": [],
+          "matchedConditionIds": [],
+          "cloudWatch": {
+            "actionsEnabled": true,
+            "notificationTargetIds": ["topic-ops", "topic-opaque"],
+            "currentState": {
+              "state": "ok",
+              "observedAtUtc": "2026-12-08T00:03:00.000Z"
+            }
+          },
+          "evidence": [
+            {
+              "source": "composite-alarms",
+              "evidenceId": "composite-alarm"
+            }
+          ]
+        }
+      ]
+    },
+    "topology": {
+      "nodes": {
+        "totalCount": 6,
+        "omittedCount": 0,
+        "rows": [
+          {
+            "id": "012345678901",
+            "kind": "account",
+            "label": "Example AWS account"
+          },
+          {
+            "id": "example-instance",
+            "kind": "resource",
+            "label": "Example EC2 instance",
+            "resourceType": "aws/ec2/instance",
+            "pathState": "unknown"
+          },
+          {
+            "id": "metric-node",
+            "kind": "alert-rule",
+            "label": "Instance status check",
+            "ruleId": "metric-alarm"
+          },
+          {
+            "id": "composite-node",
+            "kind": "alert-rule",
+            "label": "Workload availability",
+            "ruleId": "composite-alarm"
+          },
+          {
+            "id": "topic-ops",
+            "kind": "sns-topic",
+            "label": "Operations notifications",
+            "routing": {
+              "state": "configured",
+              "channels": ["email"]
+            },
+            "subscriptions": {
+              "coverage": {
+                "state": "complete",
+                "observedAtUtc": "2026-12-08T00:03:00.000Z",
+                "generationId": "monitoring-capture-aws"
+              },
+              "data": {
+                "confirmedCount": 1,
+                "channels": [
+                  {
+                    "channel": "email",
+                    "count": 1
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "topic-opaque",
+            "kind": "sns-topic",
+            "label": "SNS topic",
+            "routing": {
+              "state": "referenced",
+              "reason": "outside-authorized-scope"
+            }
+          }
+        ]
+      },
+      "edges": {
+        "totalCount": 4,
+        "omittedCount": 0,
+        "rows": [
+          {
+            "id": "rule-watches",
+            "kind": "watches",
+            "from": "metric-node",
+            "to": "example-instance",
+            "evidence": "configured",
+            "source": "metric-rules"
+          },
+          {
+            "id": "composite-child",
+            "kind": "depends-on",
+            "from": "composite-node",
+            "to": "metric-node",
+            "evidence": "configured",
+            "source": "composite-alarms"
+          },
+          {
+            "id": "composite-ops",
+            "kind": "notifies",
+            "from": "composite-node",
+            "to": "topic-ops",
+            "evidence": "configured",
+            "source": "composite-alarms"
+          },
+          {
+            "id": "composite-external",
+            "kind": "notifies",
+            "from": "composite-node",
+            "to": "topic-opaque",
+            "evidence": "configured",
+            "source": "composite-alarms"
+          }
+        ]
+      }
+    }
+  }
+}

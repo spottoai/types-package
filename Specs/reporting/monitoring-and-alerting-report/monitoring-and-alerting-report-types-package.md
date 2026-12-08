@@ -3,24 +3,24 @@
 Type: repo
 Status: living
 Owner: Product and Platform
-Last updated: 2026-12-05
+Last updated: 2026-12-08
 Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
 
 The package defines version-one monitoring report evidence and the matching
 authorized response. It exports their dependency-free validators for engine,
-API and reporting consumers. The first supported scope is an Azure
-subscription.
+API and reporting consumers. The summary accepts Azure subscriptions and
+AWS accounts.
 
 ## Evidence and response
 
-- `MonitoringReportEvidence` binds a company's subscription report to an
+- `MonitoringReportEvidence` binds a company's provider scope report to an
   immutable artifact generation and requested UTC window. Supply the
   independently verified binding to `isMonitoringReportEvidence` on
   storage reads. The guard verifies shape and identity against that binding.
 - `MonitoringReportResponse` returns a bounded batch of authorized
-  subscriptions over one UTC window. Each available result carries its
+  subscriptions and accounts over one UTC window. Each available result carries its
   generation and report data. An unavailable result carries a reason.
-  Verify company and subscription authority before assembly and before
+  Verify company and scope authority before assembly and before
   serving referenced evidence.
 - Source coverage varies independently from rule inventory, configuration,
   telemetry and routing. An inventory-only record can have a measured count
@@ -28,7 +28,7 @@ subscription.
   conditions, configured paths and verified delivery have distinct fields.
   The response can carry authorized channel types, an owner, support hours,
   a detection objective and an opaque runbook reference. Evidence references
-  stay scoped to the subscription result.
+  stay scoped to the report result.
 - A complete history observation covers the requested window. Fire counts
   reconcile by UTC date and severity. Report ungrouped fires explicitly when
   a rule or target is unresolved. Partial and stale observations carry their
@@ -39,6 +39,39 @@ subscription.
   scenario estimates. Available figures carry basis, provenance, currency,
   period and minor-unit scale. Scenarios carry a range and precise meter
   rates, quantities and observation time. Unavailable amounts carry a reason.
+
+## AWS summary evidence
+
+- `scope.providerName` selects the provider rules in schema version 1. An
+  AWS account ID is an exact 12-digit string, including leading zeros.
+  Stored AWS reports require `awsBinding` with the connection
+  `cloudAccountId` and `incarnationId`. Pass the trusted
+  `MonitoringReportStoredEvidenceBinding` to verify both fields on a read.
+  The authorized response excludes this binding.
+- CloudWatch metric rules reuse the common metric criteria. Composite
+  alarms have their own inventory family and can link to child alarm nodes
+  through `depends-on` edges. `cloudWatch.currentState` records scan-time
+  state and timestamps independently of firing counts. A transition can
+  predate the requested history. `cloudWatch.actionsEnabled` qualifies
+  actions independently of rule evaluation, and `notificationTargetIds`
+  names opaque SNS topic IDs. AWS rule activity carries observed firing
+  counts and omits Azure open or acknowledgement counts.
+- An SNS topic can expose only aggregate confirmed subscription channels
+  and counts. The producer qualifies topic and subscriber ownership. An
+  opaque referenced topic uses the label `SNS topic` and carries no
+  subscriber data. A configured route needs a qualified observed SNS source
+  and matching channels. Delivery remains independent evidence.
+- The AWS posture policy retains the shared 30-day window and firing
+  threshold. Partial or stale evidence qualifies the observed counts,
+  including counts limited by unread pages. Azure live-alert and filterable
+  detail validators keep their Azure scope until those consumers adopt AWS.
+- Consumer adoption maps account and SNS topic nodes into the Portal's
+  existing layout columns. The AWS manifest can use `monitoring-report`
+  as its artifact type and still store the shared report envelope.
+
+The [AWS example](../../../examples/monitoring-report-aws-evidence.json)
+is checked with the existing Azure fixtures in the CommonJS and ESM builds
+by `npm run check:monitoring-report-contracts`.
 
 ## Filterable monitoring detail
 

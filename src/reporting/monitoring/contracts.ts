@@ -69,11 +69,26 @@ export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
   'pricing',
 ] as const;
 
-export type MonitoringReportConfigurationSource = (typeof MONITORING_REPORT_CONFIGURATION_SOURCES)[number];
-export type MonitoringReportSource = MonitoringReportConfigurationSource | 'alert-instances';
+export const AWS_MONITORING_REPORT_RULE_FAMILIES = ['metric-rules', 'composite-alarms'] as const;
+export const AWS_MONITORING_REPORT_CONFIGURATION_SOURCES = [
+  'inventory',
+  ...AWS_MONITORING_REPORT_RULE_FAMILIES,
+  'sns-topics',
+  'log-groups',
+  'telemetry',
+  'change-history',
+  'workload-context',
+  'billing',
+  'pricing',
+] as const;
 
-export interface MonitoringReportScope extends ProviderScope {
-  providerName: ProviderName.Azure;
+/** Existing Azure configuration vocabulary used by Azure consumers and label maps. */
+export type MonitoringReportConfigurationSource = (typeof MONITORING_REPORT_CONFIGURATION_SOURCES)[number];
+export type AwsMonitoringReportConfigurationSource = (typeof AWS_MONITORING_REPORT_CONFIGURATION_SOURCES)[number];
+export type MonitoringReportSource = MonitoringReportSourceCoverage['source'] | 'alert-instances' | 'alarm-history';
+
+export interface MonitoringReportScope<Provider extends ProviderName = ProviderName> extends ProviderScope {
+  providerName: Provider;
 }
 
 /** Canonical UTC instants with milliseconds, using a half-open interval. */
@@ -104,7 +119,7 @@ export type MonitoringReportUnobservedCoverage = {
 };
 
 export interface MonitoringReportSourceCoverage {
-  source: MonitoringReportConfigurationSource;
+  source: MonitoringReportConfigurationSource | AwsMonitoringReportConfigurationSource;
   requestedWindow?: MonitoringReportWindow;
   coverage: MonitoringReportObservedCoverage | MonitoringReportUnobservedCoverage;
   collection?: MonitoringReportSourceCollection;
@@ -124,7 +139,7 @@ export type MonitoringReportSourceCollection =
 export const MONITORING_REPORT_RULE_FAMILIES = ['metric-rules', 'log-search-rules', 'activity-log-rules', 'smart-detectors'] as const;
 
 export interface MonitoringReportRuleInventory {
-  family: (typeof MONITORING_REPORT_RULE_FAMILIES)[number];
+  family: MonitoringReportRuleFamily;
   /** Count within the available inventory, even when the definitions are unavailable. */
   inventoryCount?: number;
   /** Absent when definition detail is unobserved, rather than a zero count. */
@@ -159,7 +174,7 @@ export interface MonitoringReportEvidenceRef {
 }
 
 export interface MonitoringReportTarget {
-  kind: 'subscription' | 'workload' | 'resource';
+  kind: 'subscription' | 'account' | 'workload' | 'resource';
   id: string;
   label: string;
 }
@@ -251,6 +266,13 @@ export const MONITORING_REPORT_POSTURE_POLICY = {
   reviewFireCount: 10,
 } as const;
 
+export const AWS_MONITORING_REPORT_POSTURE_POLICY = {
+  ...MONITORING_REPORT_POSTURE_POLICY,
+  version: 'aws-monitoring-posture-v1',
+} as const;
+
+export type MonitoringReportPosturePolicy = typeof MONITORING_REPORT_POSTURE_POLICY | typeof AWS_MONITORING_REPORT_POSTURE_POLICY;
+
 export interface MonitoringReportPostureInputs {
   coverage: {
     assessedCritical: number;
@@ -272,7 +294,7 @@ export interface MonitoringReportPostureInputs {
 }
 
 export interface MonitoringReportPosture extends MonitoringReportPostureInputs {
-  policy: typeof MONITORING_REPORT_POSTURE_POLICY;
+  policy: MonitoringReportPosturePolicy;
   coverageAxis: 'limited' | 'adequate' | 'unplaced';
   burdenAxis: 'high' | 'below-review-threshold' | 'unplaced';
   position: 'firefighting' | 'noisy' | 'dark' | 'healthy' | 'unplaced';
@@ -393,7 +415,9 @@ export type MonitoringReportCost =
       assumptions?: string;
     });
 
-export type MonitoringReportRuleFamily = (typeof MONITORING_REPORT_RULE_FAMILIES)[number];
+export type MonitoringReportRuleFamily =
+  | (typeof MONITORING_REPORT_RULE_FAMILIES)[number]
+  | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
 
 export const MONITORING_REPORT_COMPARISON_OPERATORS = ['gt', 'ge', 'lt', 'le', 'eq', 'ne', 'gt-or-lt'] as const;
 
@@ -430,7 +454,7 @@ export interface MonitoringReportLogCriterion {
 export type MonitoringReportRuleSignal =
   | {
       kind: 'metric';
-      /** The metric conditions Azure evaluates together. */
+      /** The metric conditions the rule evaluates together. */
       criteria: ReportBoundedRows<MonitoringReportMetricCriterion>;
       windowSeconds?: number;
       frequencySeconds?: number;
@@ -455,7 +479,7 @@ export type MonitoringReportRuleSignal =
 /** Where a rule applies. Resource lists are bounded and count what they omit. */
 export type MonitoringReportRuleScope =
   | { kind: 'resources'; targets: MonitoringReportTarget[]; omittedTargetCount: number }
-  | { kind: 'resource-group' | 'subscription' | 'workspace'; target: MonitoringReportTarget }
+  | { kind: 'resource-group' | 'subscription' | 'account' | 'workspace'; target: MonitoringReportTarget }
   | { kind: 'unknown' };
 
 export const MONITORING_REPORT_COMPARED_SETTINGS = [
@@ -497,6 +521,20 @@ export type MonitoringReportRuleQualityFinding = { reason: string } & (
   | { kind: 'administrative-alert-recurrence'; targetId: string; firedCount: number; windowDays: number }
 );
 
+/** CloudWatch's scan-time observation is independent of the alert history window. */
+export interface MonitoringReportCloudWatchAlarm {
+  currentState?: {
+    state: 'alarm' | 'ok' | 'insufficient-data';
+    observedAtUtc: string;
+    transitionedAtUtc?: string;
+  };
+  /** Whether CloudWatch can dispatch configured actions when the state changes. */
+  actionsEnabled?: boolean;
+  /** Opaque SNS topic node IDs for entry into ALARM. Omit when these references are unknown. */
+  notificationTargetIds?: string[];
+  treatMissingData?: 'breaching' | 'notBreaching' | 'ignore' | 'missing';
+}
+
 /** One collected rule, including disabled and inventory-only records and rules that match no condition. */
 export interface MonitoringReportRule {
   /** The same opaque identity used by findings and alert groups. */
@@ -513,8 +551,10 @@ export interface MonitoringReportRule {
   /** Rule-level notification mute duration, separate from alert processing rules. */
   muteActionsDurationSeconds?: number;
   scope: MonitoringReportRuleScope;
-  /** Opaque action group identities. Matching topology nodes carry their labels and channels. */
+  /** Opaque Azure action group identities. Empty for AWS rules. */
   actionGroupIds: string[];
+  /** Provider configuration and scan-time condition for a CloudWatch alarm. */
+  cloudWatch?: MonitoringReportCloudWatchAlarm;
   /** Matched baseline condition identities, bounded by the rule condition limit. */
   matchedConditionIds: string[];
   settingComparisons?: MonitoringReportSettingComparison[];
@@ -524,7 +564,8 @@ export interface MonitoringReportRule {
   /** Counts from the report's alert observation, calculated before limiting open-alert rows. */
   activity?: {
     firedCount: number;
-    openCount: number;
+    /** Azure's open instances in the observed window. CloudWatch reports its current condition separately. */
+    openCount?: number;
     newCount?: number;
     acknowledgedCount?: number;
     activeConditionCount?: number;
@@ -543,8 +584,8 @@ export interface MonitoringReportCondition {
   id: string;
   title: string;
   family: MonitoringReportRuleFamily;
-  /** Resource types the condition applies to, or the subscription for activity log and health signals. */
-  appliesTo: { kind: 'resource-types'; resourceTypes: string[] } | { kind: 'subscription' };
+  /** Resource types the condition applies to, or the provider scope for scope-wide signals. */
+  appliesTo: { kind: 'resource-types'; resourceTypes: string[] } | { kind: 'subscription' | 'account' };
   /** The failure or degradation the condition detects. */
   detects: string;
   /** Why it matters: the impact when this goes undetected. */
@@ -583,6 +624,7 @@ export type MonitoringReportOpenAlerts = MonitoringReportUnobservedCoverage | Mo
 
 export const MONITORING_REPORT_TOPOLOGY_NODE_KINDS = [
   'subscription',
+  'account',
   'resource',
   /** Resources of one type with the same evidence-qualified path. */
   'resource-group',
@@ -592,6 +634,7 @@ export const MONITORING_REPORT_TOPOLOGY_NODE_KINDS = [
   'diagnostic-destination',
   'alert-rule',
   'action-group',
+  'sns-topic',
 ] as const;
 
 export const MONITORING_REPORT_PATH_STATES = [
@@ -611,6 +654,7 @@ export const MONITORING_REPORT_TOPOLOGY_EDGE_KINDS = [
   'watches',
   'queries',
   'notifies',
+  'depends-on',
 ] as const;
 
 /** Azure Monitor agents on a machine. `log-analytics-agent` is the retired agent; `both` is a migration in progress. */
@@ -633,6 +677,12 @@ export type MonitoringReportTopologyRouting =
   | { state: 'configured'; channels: [MonitoringReportChannel, ...MonitoringReportChannel[]]; reason?: never }
   | { state: 'disabled'; channels?: MonitoringReportChannel[]; reason?: never }
   | { state: 'referenced' | 'unverified'; channels?: never; reason?: MonitoringReportActionGroupUnreadReason };
+
+export interface MonitoringReportSnsSubscriptions {
+  /** Confirmed subscriptions with the same owner as the topic and a supported channel. */
+  confirmedCount: number;
+  channels: { channel: MonitoringReportChannel; count: number }[];
+}
 
 /** The exact evidence and freshness of one independently collected detail. */
 export type MonitoringReportDetail<T, Observation extends MonitoringReportObservedCoverage = MonitoringReportObservedCoverage> =
@@ -824,11 +874,12 @@ export type MonitoringReportDataCollectionInput = {
 );
 
 export type MonitoringReportTopologyNode = {
-  /** Resource and subscription nodes reuse the report target ID for that entity. */
+  /** Resource and scope nodes reuse the report target ID for that entity. */
   id: string;
   label: string;
 } & (
   | { kind: 'subscription' }
+  | { kind: 'account' }
   | {
       kind: 'resource';
       resourceType?: string;
@@ -854,6 +905,7 @@ export type MonitoringReportTopologyNode = {
     }
   | { kind: 'alert-rule'; ruleId?: string }
   | { kind: 'action-group'; routing: MonitoringReportTopologyRouting; receivers?: MonitoringReportActionGroupReceivers }
+  | { kind: 'sns-topic'; routing: MonitoringReportTopologyRouting; subscriptions?: MonitoringReportDetail<MonitoringReportSnsSubscriptions> }
   | { kind: 'diagnostic-destination'; resourceType?: string; destinationKind: 'storage' | 'event-hub' | 'partner' }
 );
 
@@ -864,7 +916,7 @@ export interface MonitoringReportTopologyEdge {
   to: string;
   /** Configured from a definition, observed from attributed recent data, or inferred from a documented rule. */
   evidence: 'configured' | 'observed' | 'inferred';
-  source: MonitoringReportConfigurationSource;
+  source: MonitoringReportSourceCoverage['source'];
   /** `sends-logs`: enabled log category count, and whether metrics are exported. */
   logCategoryCount?: number;
   metrics?: boolean;
@@ -969,20 +1021,35 @@ export interface MonitoringReportScopeData {
   processingRules?: MonitoringReportDetail<ReportBoundedRows<MonitoringReportProcessingRule>>;
 }
 
-export interface MonitoringReportEvidenceBinding {
+export interface MonitoringReportEvidenceBinding<Provider extends ProviderName = ProviderName> {
   companyId: string;
-  scope: MonitoringReportScope;
+  scope: MonitoringReportScope<Provider>;
   artifactGeneration: ArtifactGeneration;
 }
 
-/** Versioned engine-produced evidence for one committed subscription generation. */
-export interface MonitoringReportEvidence extends MonitoringReportEvidenceBinding {
+/** Storage-only identity from the current AWS account connection and lifecycle authority. */
+export interface MonitoringReportAwsBinding {
+  cloudAccountId: string;
+  incarnationId: string;
+}
+
+type AzureMonitoringReportStoredBinding = MonitoringReportEvidenceBinding<ProviderName.Azure> & { awsBinding?: never };
+type AwsMonitoringReportStoredBinding = MonitoringReportEvidenceBinding<ProviderName.Aws> & { awsBinding: MonitoringReportAwsBinding };
+
+export type MonitoringReportStoredEvidenceBinding = AzureMonitoringReportStoredBinding | AwsMonitoringReportStoredBinding;
+
+/** Versioned engine-produced evidence for one committed subscription or account generation. */
+export type MonitoringReportEvidence = {
   schemaVersion: typeof MONITORING_REPORT_SCHEMA_VERSION;
   window: MonitoringReportWindow;
   report: MonitoringReportScopeData;
-  /** Storage only. Owning scopes for retained nodes resolved in other subscriptions. Authorize before exposing their details. */
-  externalTopologyScopes?: { nodeId: string; scope: MonitoringReportScope }[];
-}
+} & (
+  | (AzureMonitoringReportStoredBinding & {
+      /** Storage only. Authorize each owning subscription before exposing the node's details. */
+      externalTopologyScopes?: { nodeId: string; scope: MonitoringReportScope<ProviderName.Azure> }[];
+    })
+  | (AwsMonitoringReportStoredBinding & { externalTopologyScopes?: never })
+);
 
 export type MonitoringReportScopeResult =
   | { state: 'available'; scope: MonitoringReportScope; artifactGeneration: ArtifactGeneration; report: MonitoringReportScopeData }
@@ -994,7 +1061,7 @@ export type MonitoringLiveOpenAlertsFallbackReason = 'permission-denied' | 'unav
 export type MonitoringLiveOpenAlertsResponse = {
   schemaVersion: typeof MONITORING_REPORT_SCHEMA_VERSION;
   companyId: string;
-  scope: MonitoringReportScope;
+  scope: MonitoringReportScope<ProviderName.Azure>;
   window: MonitoringReportWindow;
 } & (
   | { origin: 'live'; fallbackReason?: never; openAlerts: Exclude<MonitoringReportObservedOpenAlerts, { state: 'stale' }> }
@@ -1002,7 +1069,7 @@ export type MonitoringLiveOpenAlertsResponse = {
   | { origin: 'unavailable'; fallbackReason: MonitoringLiveOpenAlertsFallbackReason; openAlerts: MonitoringReportUnobservedCoverage }
 );
 
-/** Results for authorized subscriptions only. The API owns authorization and projection before returning this response. */
+/** Results for authorized subscriptions and accounts. The API owns authorization and projection before returning this response. */
 export interface MonitoringReportResponse {
   schemaVersion: typeof MONITORING_REPORT_SCHEMA_VERSION;
   companyId: string;

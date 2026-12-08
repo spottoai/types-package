@@ -16,6 +16,7 @@ test('caller lookups reconcile their fire counts and distinct identities', () =>
   assert.equal(cjs.isMonitoringReportCallersResponse({ ...response, firedCount: 45, omittedCallerCount: 1 }), false);
 });
 const fixture = JSON.parse(readFileSync(new URL('../examples/monitoring-report-evidence.json', import.meta.url), 'utf8'));
+const awsFixture = JSON.parse(readFileSync(new URL('../examples/monitoring-report-aws-evidence.json', import.meta.url), 'utf8'));
 const { companyId, scope, artifactGeneration, window } = fixture;
 const binding = { companyId, scope, artifactGeneration };
 const rows = (...items) => ({ totalCount: items.length, omittedCount: 0, rows: items });
@@ -78,6 +79,105 @@ const detailIndex = {
   },
 };
 const detailPage = (section, pageIndex, ...items) => ({ schemaVersion: 1, ...detailBinding, section, pageIndex, rows: items });
+
+const awsBinding = {
+  companyId: awsFixture.companyId,
+  scope: awsFixture.scope,
+  artifactGeneration: awsFixture.artifactGeneration,
+  awsBinding: awsFixture.awsBinding,
+};
+const awsReport = awsFixture.report;
+const awsProjection = {
+  schemaVersion: awsFixture.schemaVersion,
+  companyId: awsFixture.companyId,
+  window: awsFixture.window,
+  results: [{ state: 'available', scope: awsFixture.scope, artifactGeneration: awsFixture.artifactGeneration, report: awsReport }],
+};
+
+for (const [format, api] of Object.entries({ esm, cjs })) {
+  const { isMonitoringReportEvidence, isMonitoringReportResponse } = api;
+  const accepts = report => isMonitoringReportEvidence({ ...awsFixture, report });
+
+  test(`${format} binds AWS report evidence to its native account and private connection`, () => {
+    assert.equal(isMonitoringReportEvidence(awsFixture, awsBinding), true);
+    assert.equal(isMonitoringReportResponse(awsProjection), true);
+    assert.equal(isMonitoringReportResponse({ ...awsProjection, results: [...awsProjection.results, ...publicProjection().results] }), true);
+    assert.equal(isMonitoringReportResponse({ ...awsProjection, results: [...awsProjection.results, ...awsProjection.results] }), false);
+    for (const providerScopeId of [12345678901, '12345678901', '0123456789012', '012345678901\n', scope.providerScopeId]) {
+      const invalid = { ...awsFixture.scope, providerScopeId };
+      assert.equal(isMonitoringReportEvidence({ ...awsFixture, scope: invalid }), false);
+      assert.equal(isMonitoringReportResponse({ ...awsProjection, results: [{ ...awsProjection.results[0], scope: invalid }] }), false);
+    }
+    assert.equal(isMonitoringReportEvidence({ ...awsFixture, awsBinding: undefined }), false);
+    const { awsBinding: _privateBinding, ...publicBinding } = awsBinding;
+    assert.equal(isMonitoringReportEvidence(awsFixture, publicBinding), false);
+    for (const field of ['cloudAccountId', 'incarnationId']) {
+      assert.equal(isMonitoringReportEvidence(awsFixture, { ...awsBinding, awsBinding: { ...awsBinding.awsBinding, [field]: 'old-owner' } }), false);
+    }
+    assert.equal(isMonitoringReportResponse({ ...awsProjection, awsBinding: awsBinding.awsBinding }), false);
+    const result = { ...awsProjection.results[0], awsBinding: awsBinding.awsBinding };
+    assert.equal(isMonitoringReportResponse({ ...awsProjection, results: [result] }), false);
+  });
+
+  test(`${format} keeps CloudWatch current state and notification enablement independent of history`, () => {
+    const [metric, composite] = awsReport.rules.rows;
+    const { currentState } = metric.cloudWatch;
+    assert.ok(currentState.transitionedAtUtc < awsFixture.window.fromInclusive);
+    assert.equal(metric.cloudWatch.actionsEnabled, false);
+    assert.equal(metric.state, 'enabled');
+    assert.equal(awsReport.activity.firedCount, 0);
+    assert.equal(accepts({ ...awsReport, posture: undefined, activity: { state: 'permission-denied' } }), true);
+    assert.equal(accepts({ ...awsReport, rules: rows({ ...metric, activity: { firedCount: 0 } }, composite) }), true);
+    assert.equal(accepts({ ...awsReport, rules: rows({ ...metric, activity: { firedCount: 0, openCount: 0 } }, composite) }), false);
+    assert.equal(accepts({ ...awsReport, activity: { ...awsReport.activity, activeConditionCount: 0 } }), false);
+    for (const patch of [
+      { state: 'acknowledged' },
+      { response: 'new' },
+      { observedAtUtc: '2026-12-08T00:06:00.000Z' },
+      { transitionedAtUtc: '2026-12-08T00:04:00.000Z' },
+    ]) {
+      const invalid = { ...metric, cloudWatch: { ...metric.cloudWatch, currentState: { ...currentState, ...patch } } };
+      assert.equal(accepts({ ...awsReport, rules: rows(invalid, composite) }), false);
+    }
+    assert.equal(accepts({ ...awsReport, activity: { ...awsReport.activity, state: 'complete', reason: undefined } }), false);
+    assert.equal(accepts({ ...awsReport, posture: { ...awsReport.posture, burdenAxis: 'below-review-threshold' } }), false);
+  });
+
+  test(`${format} keeps native monitoring evidence within its provider`, () => {
+    assert.equal(isMonitoringReportEvidence({ ...awsFixture, externalTopologyScopes: [] }), false);
+    assert.equal(isMonitoringReportEvidence({ ...fixture, awsBinding: awsFixture.awsBinding }), false);
+    assert.equal(isMonitoringReportEvidence({ ...fixture, report: awsReport }), false);
+    assert.equal(accepts({ ...awsReport, sources: [...awsReport.sources, { source: 'action-groups', coverage: { state: 'unavailable' } }] }), false);
+    assert.equal(accepts({ ...awsReport, openAlerts: { state: 'unavailable' } }), false);
+    assert.equal(accepts({ ...awsReport, posture: { ...awsReport.posture, policy: api.MONITORING_REPORT_POSTURE_POLICY } }), false);
+    assert.equal(
+      accepts({ ...awsReport, rules: rows({ ...awsReport.rules.rows[0], actionGroupIds: ['azure-group'] }, awsReport.rules.rows[1]) }),
+      false
+    );
+  });
+
+  test(`${format} bounds SNS routing data to observed topics and opaque foreign references`, () => {
+    const { topology, sources } = awsReport;
+    const topic = topology.nodes.rows.find(node => node.id === 'topic-ops');
+    const external = topology.nodes.rows.find(node => node.id === 'topic-opaque');
+    const change = (id, replacement) => ({
+      ...awsReport,
+      topology: { ...topology, nodes: rows(...topology.nodes.rows.map(node => (node.id === id ? replacement : node))) },
+    });
+    assert.equal(accepts({ ...awsReport, sources: sources.filter(source => source.source !== 'sns-topics') }), false);
+    assert.equal(accepts(change(topic.id, { ...topic, routing: { state: 'configured', channels: ['sms'] } })), false);
+    assert.equal(
+      accepts(change(topic.id, { ...topic, subscriptions: { ...topic.subscriptions, data: { ...topic.subscriptions.data, confirmedCount: 2 } } })),
+      false
+    );
+    assert.equal(
+      accepts(change(topic.id, { ...topic, subscriptions: { ...topic.subscriptions, data: { ...topic.subscriptions.data, endpoints: [] } } })),
+      false
+    );
+    assert.equal(accepts(change(external.id, { ...external, label: 'Foreign topic name' })), false);
+    assert.equal(accepts(change(external.id, { ...external, subscriptions: topic.subscriptions })), false);
+  });
+}
 
 for (const [format, api] of Object.entries({ esm, cjs })) {
   const { isMonitoringReportDetailIndex, isMonitoringReportDetailPage } = api;
