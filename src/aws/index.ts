@@ -1,4 +1,5 @@
 export * from './estates';
+export * from './scanRegions';
 export * from './billingEstimation';
 export * from './commitmentsPlanningView';
 export * from './commitmentsPlanningValidation';

@@ -2,6 +2,7 @@ import {
   ProviderName,
   ProviderScopeType,
   type AwsProviderSyncProgress,
+  type AwsScanRegionCoverage,
   type CloudAccountSyncRequestReceipt,
   type CloudAccountTenantSyncAcceptedResponse,
   type AzureProviderSyncProgress,
@@ -86,6 +87,39 @@ const idleAzureSyncProgress = {
 } satisfies AzureProviderSyncProgress;
 
 const providerSyncProgress: ProviderSyncProgress[] = [awsSyncProgress, idleAzureSyncProgress];
+const awsProgressWithRegionalCoverage: AwsProviderSyncProgress = {
+  ...awsSyncProgress,
+  scanRegionCoverage: {
+    configuredMode: 'selected',
+    scopeStatus: 'resolved',
+    effectiveRegions: ['ap-southeast-2'],
+    coveredRegions: [],
+    issues: [{ region: 'ap-southeast-2', reason: 'access-denied', checkId: 'backup' }],
+  },
+};
+
+const unavailableSelectedRegions: AwsScanRegionCoverage = {
+  configuredMode: 'selected',
+  scopeStatus: 'no-effective-regions',
+  effectiveRegions: [],
+  coveredRegions: [],
+  issues: [{ region: 'ap-southeast-2', reason: 'provider-disabled' }],
+};
+
+const unresolvedRegionCoverage: AwsScanRegionCoverage = {
+  configuredMode: 'selected',
+  scopeStatus: 'unresolved',
+  reason: 'enablement-unavailable',
+  issues: [],
+};
+
+const azProgressWithAwsCoverage: AzureProviderSyncProgress = {
+  ...idleAzureSyncProgress,
+  // @ts-expect-error This regional coverage projection is defined only for AWS account progress.
+  scanRegionCoverage: unresolvedRegionCoverage,
+};
+
+void [awsProgressWithRegionalCoverage, unavailableSelectedRegions, unresolvedRegionCoverage, azProgressWithAwsCoverage];
 const sharedProgressStatus: SyncProgressStatus = awsSyncProgress.overallStatus;
 const subscriptionStepStatus: SubscriptionSyncProgressStepStatus = awsStage.status;
 

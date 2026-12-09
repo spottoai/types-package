@@ -648,7 +648,26 @@ try {
   );
   run(process.execPath, ['--input-type=module', '-e', `import root from '@spottoai/types-package'; ${packedBillingV7ProbeSource}`], consumerRoot);
   run(process.execPath, ['-e', `const root = require('@spottoai/types-package'); ${packedLicensingContentProbe}`], consumerRoot);
+  const scanRegionChecks = `
+    assert.equal(aws.AWS_SCAN_REGION_NAMES, root.AWS_SCAN_REGION_NAMES);
+    assert.equal(aws.normalizeAwsScanRegionSelection, root.normalizeAwsScanRegionSelection);
+    assert.equal(aws.AWS_SCAN_REGION_NAMES['ap-southeast-2'], 'Asia Pacific (Sydney)');
+    assert.equal(aws.isAwsScanRegionId('ap-southeast-2'), true);
+    const requested = ['us-east-1', 'ap-southeast-2'];
+    assert.deepEqual(aws.normalizeAwsScanRegionSelection(requested), ['ap-southeast-2', 'us-east-1']);
+    assert.deepEqual(requested, ['us-east-1', 'ap-southeast-2']);
+    for (const invalid of [undefined, null, 'ap-southeast-2', [], ['ap-southeast-2', 'ap-southeast-2'],
+      ['us-gov-west-1'], ['cn-north-1'], ['us-fake-1'], [' ap-southeast-2'], ['AP-SOUTHEAST-2'], ['constructor'],
+      [0], Array(1)]) {
+      assert.equal(aws.normalizeAwsScanRegionSelection(invalid), undefined);
+    }
+  `;
   for (const mode of ['commonjs', 'esm']) {
+    const scanRegionImports =
+      mode === 'esm'
+        ? "import assert from 'node:assert/strict'; import * as root from '@spottoai/types-package'; import * as aws from '@spottoai/types-package/aws';"
+        : "const assert = require('node:assert/strict'); const root = require('@spottoai/types-package'); const aws = require('@spottoai/types-package/aws');";
+    run(process.execPath, [...(mode === 'esm' ? ['--input-type=module'] : []), '-e', scanRegionImports + scanRegionChecks], consumerRoot);
     const currencyImports =
       mode === 'esm'
         ? "import * as root from '@spottoai/types-package'; import * as currency from '@spottoai/types-package/currency-conversion';"

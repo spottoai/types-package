@@ -1,4 +1,5 @@
 import type { AwsEstateAccountMembership, AwsEstateBillingSource, AwsEstatesManifest, AwsOrganizationEstate, AwsStandaloneEstate } from '../index';
+import type { AwsScanRegionSelection } from './index';
 
 // @ts-expect-error The deleted request-status Table DTO must not remain exported.
 import type { AwsCloudAccountEngineRequestStatusRecord } from '../index';
@@ -104,6 +105,21 @@ const organizationManifest: AwsEstatesManifest<ExampleCompanyId> = {
   estates: [organizationEstate],
 };
 
+const selectedScanRegions: AwsScanRegionSelection = ['ap-southeast-2'];
+const organizationWithSelectedRegions: AwsOrganizationEstate<ExampleCompanyId, ExampleEstateId, ExampleAccountId> = {
+  ...organizationEstate,
+  organization: { ...organizationEstate.organization, scanRegions: selectedScanRegions, scanRegionPolicyGeneration: 1 },
+};
+const organizationResetToAutomatic: AwsOrganizationEstate<ExampleCompanyId, ExampleEstateId, ExampleAccountId> = {
+  ...organizationEstate,
+  organization: { ...organizationEstate.organization, scanRegionPolicyGeneration: 2 },
+};
+
+// @ts-expect-error A selected scope must include at least one commercial AWS region.
+const emptyScanRegions: AwsScanRegionSelection = [];
+// @ts-expect-error A GovCloud region cannot be selected for a commercial AWS organization.
+const unsupportedScanRegions: AwsScanRegionSelection = ['us-gov-west-1'];
+
 const standaloneEstate: AwsStandaloneEstate<'company-example-standalone', 'estate-example-standalone', '123456789012'> = {
   schemaVersion: 1,
   companyId: 'company-example-standalone',
@@ -202,6 +218,12 @@ const invalidStandaloneOrganization: AwsStandaloneEstate<'company-example-standa
   },
 };
 
+const invalidMemberScanRegions: AwsEstateAccountMembership<ExampleCompanyId, ExampleEstateId, '123456789012'> = {
+  ...resourceAccount,
+  // @ts-expect-error Scan regions are configured on the organization.
+  scanRegions: selectedScanRegions,
+};
+
 const invalidOrganizationAccountSource: AwsOrganizationEstate<ExampleCompanyId, ExampleEstateId, ExampleAccountId> = {
   ...organizationEstate,
   organization: {
@@ -239,6 +261,11 @@ const invalidBillingConnectionString: AwsEstateBillingSource<ExampleCompanyId, E
 };
 
 void organizationManifest;
+void organizationWithSelectedRegions;
+void organizationResetToAutomatic;
+void emptyScanRegions;
+void unsupportedScanRegions;
+void invalidMemberScanRegions;
 void standaloneEstate;
 void invalidManifestCompany;
 void invalidMembershipEstate;

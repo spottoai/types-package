@@ -1,5 +1,6 @@
 import type { AzureSyncFeatureId } from '../accounts/accounts';
 import { AWS_FORBIDDEN_CREDENTIAL_FIELDS, type AwsForbiddenCredentialFields } from './requests';
+import type { AwsScanRegionSelection } from './scanRegions';
 
 /** Schema version for the API-owned AWS company estate manifest. */
 export const AWS_ESTATES_MANIFEST_SCHEMA_VERSION = 1 as const;
@@ -192,6 +193,13 @@ export interface AwsEstateOrganization<TCompanyId extends string = string, TEsta
   accountSource: AwsEstateAccountSource;
   roleDeploymentMode: AwsEstateRoleDeploymentMode;
   excludedAccounts: AwsEstateExcludedAccount<TCompanyId, TEstateId>[];
+  /** Canonically sorted region IDs for Selected regions. Absent means Automatic. */
+  scanRegions?: AwsScanRegionSelection;
+  /**
+   * API-owned positive safe integer. Advances on each scan-region policy change,
+   * including a reset to Automatic. Absence denotes the initial Automatic policy.
+   */
+  scanRegionPolicyGeneration?: number;
 }
 
 interface AwsEstateBase<TCompanyId extends string, TEstateId extends string, TAccountId extends string>

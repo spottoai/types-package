@@ -29,6 +29,7 @@ import {
   type AwsCommandEntity,
   type AwsCompanyTrustSetupResponse,
   type AwsEstatesManifest,
+  type AwsProviderSyncProgress,
   type AwsForbiddenCredentialField,
   type AwsScheduledRefreshTickCommand,
   type ScheduledScanSlot,
@@ -56,6 +57,8 @@ import {
   type AwsPortalLifecycleArtifact,
   type AwsResourceGraphArtifact,
   type AwsEstatesManifest as AwsSubpathEstatesManifest,
+  type AwsScanRegionCoverage,
+  type AwsScanRegionSelection,
   type AwsAccountRefreshCommand as AwsSubpathAccountRefreshCommand,
   type AwsScheduledRefreshTickCommand as AwsSubpathScheduledRefreshTickCommand,
   type AwsSecurityPostureArtifact as AwsSubpathSecurityPostureArtifact,
@@ -65,6 +68,19 @@ const workflowTracing: WorkflowTracingOptions = { enabled: true };
 const accountRefreshTracing: AwsAccountRefreshCommand['tracing'] = workflowTracing;
 const subpathRefreshTracing: AwsSubpathAccountRefreshCommand['tracing'] = accountRefreshTracing;
 void subpathRefreshTracing;
+
+type Organization = Extract<AwsEstatesManifest['estates'][number], { kind: 'organization' }>['organization'];
+const scanRegions: AwsScanRegionSelection = ['ap-southeast-2'];
+const manifestScanRegions: Organization['scanRegions'] = scanRegions;
+const regionalCoverage: AwsScanRegionCoverage = {
+  configuredMode: 'selected',
+  scopeStatus: 'resolved',
+  effectiveRegions: scanRegions,
+  coveredRegions: [],
+  issues: [],
+};
+const syncProgressCoverage: AwsProviderSyncProgress['scanRegionCoverage'] = regionalCoverage;
+void [manifestScanRegions, syncProgressCoverage];
 
 const historyCadences: readonly PortalViewHistoryCadence[] = PORTAL_VIEW_HISTORY_CADENCES;
 const historyArtifacts: readonly PortalViewHistoryArtifact[] = PORTAL_VIEW_HISTORY_ARTIFACTS;

@@ -1,3 +1,4 @@
+import type { AwsScanRegionCoverage } from '../aws/scanRegions';
 import { ProviderName, ProviderScopeType } from './provider';
 import type { SyncProgressIssue, SyncProgressStatus, SyncProgressStepStatus, SyncProgressSubStepStatus } from './syncProgress';
 
@@ -96,6 +97,7 @@ export interface AwsProviderSyncProgress extends ProviderSyncProgressBase {
   providerName: ProviderName.Aws;
   providerScopeId: string;
   scopeType: ProviderScopeType.Account;
+  scanRegionCoverage?: AwsScanRegionCoverage;
 }
 
 /** Provider-neutral public sync progress returned by API provider strategies. */
