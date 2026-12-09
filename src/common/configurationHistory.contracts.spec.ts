@@ -4,7 +4,6 @@ import type {
   ConfigurationHistoryDifferenceQuery,
   ConfigurationHistoryDifferenceResponse,
   ConfigurationHistoryIndex,
-  ConfigurationHistoryPurgeCommand,
   ConfigurationHistoryResponse,
   ConfigurationHistoryVersionListResponse,
   ConfigurationHistoryVersionSummary,
@@ -59,9 +58,7 @@ const index: ConfigurationHistoryIndex = {
   timelineId: 'timeline-1',
   provider: ProviderName.Azure,
   companyId: 'company-1',
-  companyConsentGeneration: 'company-consent-1',
   cloudAccountId: 'account-1',
-  accountConsentGeneration: 'account-consent-1',
   providerScopeId: '00000000-0000-0000-0000-000000000001',
   scopeRegistrationRevision: 'registration-1',
   resourceId: '/subscriptions/00000000-0000-0000-0000-000000000001/resourcegroups/rg/providers/microsoft.network/networksecuritygroups/nsg',
@@ -73,7 +70,7 @@ const index: ConfigurationHistoryIndex = {
     providerSchemaVersion: deleted.providerSchemaVersion,
     catalogueVersion: deleted.catalogueVersion,
   },
-  gaps: [{ from: baseline.observedAt, reason: 'collection-cached' }],
+  gaps: [{ from: baseline.observedAt, to: deleted.observedAt, reason: 'not-captured' }],
   versions: [baseline, deleted],
   updatedAt: deleted.observedAt,
 };
@@ -85,17 +82,6 @@ const body: ConfigurationHistoryBody = {
   digestAlgorithm: 'sha256',
   digest: digestA,
   configuration: { location: 'australiaeast', properties: { securityRules: [] } },
-};
-
-const purgeAll: ConfigurationHistoryPurgeCommand = {
-  kind: 'configuration-history-purge',
-  schemaVersion: 1,
-  provider: ProviderName.Azure,
-  requestId: 'purge-1',
-  companyId: 'company-1',
-  companyConsentGeneration: 'company-consent-1',
-  reason: 'disabled',
-  requestedAt: '2026-12-09T00:00:00.000Z',
 };
 
 const summary = projectConfigurationHistoryVersionSummary(baseline, 'version-a', { allowedFieldClasses: [], canReadAttribution: false });
@@ -126,26 +112,4 @@ const rebaseline: boolean = isConfigurationHistoryRebaselineReason('catalogue-ch
 
 // @ts-expect-error A deleted version cannot have a body digest.
 const invalidDeletion: ConfigurationHistoryVersion = { ...deleted, bodyDigest: digestA };
-// @ts-expect-error A scope purge must identify the revoked scope registration.
-const invalidScopePurge: ConfigurationHistoryPurgeCommand = {
-  ...purgeAll,
-  reason: 'scope-offboarded',
-  cloudAccountId: 'account-1',
-  accountConsentGeneration: 'account-consent-1',
-  providerScopeId: 'subscription-1',
-};
-
-void [
-  body,
-  purgeAll,
-  notEnabled,
-  difference,
-  differenceQuery,
-  invalidDifferenceQuery,
-  invalidReason,
-  invalidSummary,
-  inForce,
-  rebaseline,
-  invalidDeletion,
-  invalidScopePurge,
-];
+void [body, notEnabled, difference, differenceQuery, invalidDifferenceQuery, invalidReason, invalidSummary, inForce, rebaseline, invalidDeletion];

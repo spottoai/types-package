@@ -26,9 +26,7 @@ const makeIndex = versions => ({
   timelineId: 'timeline-1',
   provider: 'azure',
   companyId: 'company-1',
-  companyConsentGeneration: 'consent-company-1',
   cloudAccountId: 'account-1',
-  accountConsentGeneration: 'consent-account-1',
   providerScopeId: 'sub-1',
   scopeRegistrationRevision: 'registration-1',
   resourceId: '/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.network/networksecuritygroups/nsg',
@@ -55,11 +53,8 @@ for (const [label, api] of [
     CONFIGURATION_HISTORY_MAX_RETENTION_DAYS,
     getConfigurationHistoryRetentionWindowStart,
     isConfigurationHistoryBody,
-    isConfigurationHistoryCloudAccountSettings,
-    isConfigurationHistoryCompanySettings,
     isConfigurationHistoryDigest,
     isConfigurationHistoryIndex,
-    isConfigurationHistoryPurgeCommand,
     isConfigurationHistoryRebaselineReason,
     isConfigurationHistoryRetentionDays,
     projectConfigurationHistoryVersionSummary,
@@ -158,7 +153,15 @@ for (const [label, api] of [
   );
   assert.equal(isConfigurationHistoryIndex({ ...index, provider: 'gcp' }), false, `${label}: unknown provider`);
   assert.equal(isConfigurationHistoryIndex({ ...index, gaps: [{ reason: 'unexpected' }] }), false, `${label}: gap reason`);
-  assert.equal(isConfigurationHistoryIndex({ ...index, companyConsentGeneration: undefined }), false, label);
+  assert.equal(
+    isConfigurationHistoryIndex({
+      ...index,
+      gaps: [{ from: timeline[0].observedAt, to: timeline[1].observedAt, reason: 'not-captured' }],
+    }),
+    true,
+    `${label}: observation gap after a missed capture`
+  );
+  assert.equal(isConfigurationHistoryIndex({ ...index, scopeRegistrationRevision: undefined }), false, label);
   assert.equal(isConfigurationHistoryIndex({ ...index, timelineId: undefined }), false, label);
   assert.equal(isConfigurationHistoryIndex({ ...index, scopeRegistrationRevision: '../registration' }), false, label);
   assert.equal(isConfigurationHistoryIndex({ ...index, updatedAt: '2026-02-31T00:00:00.000Z' }), false, label);
@@ -244,91 +247,6 @@ for (const [label, api] of [
   assert.deepEqual(authorizedSummary.changedPaths, versionWithRestrictedFields.changedPaths, label);
   assert.deepEqual(authorizedSummary.attribution.candidates, [candidate], label);
   assert.equal(authorizedSummary.bodyDigest, undefined, label);
-
-  // Settings.
-  assert.equal(
-    isConfigurationHistoryCompanySettings({
-      schemaVersion: 1,
-      enabled: true,
-      companyConsentGeneration: 'consent-1',
-      retentionDays: 180,
-      updatedAt: '2026-12-09T00:00:00.000Z',
-    }),
-    true,
-    label
-  );
-  assert.equal(
-    isConfigurationHistoryCompanySettings({
-      schemaVersion: 1,
-      enabled: true,
-      companyConsentGeneration: 'consent-1',
-      retentionDays: 365,
-      updatedAt: '2026-12-09T00:00:00.000Z',
-    }),
-    false,
-    label
-  );
-  assert.equal(
-    isConfigurationHistoryCloudAccountSettings({
-      schemaVersion: 1,
-      included: true,
-      accountConsentGeneration: 'consent-1',
-      updatedAt: '2026-12-09T00:00:00.000Z',
-    }),
-    true,
-    label
-  );
-  assert.equal(
-    isConfigurationHistoryCompanySettings({ schemaVersion: 1, enabled: true, retentionDays: 180, updatedAt: timeline[0].observedAt }),
-    false,
-    label
-  );
-  assert.equal(isConfigurationHistoryCloudAccountSettings({ schemaVersion: 1, included: false, updatedAt: timeline[0].observedAt }), true, label);
-  assert.equal(
-    isConfigurationHistoryCloudAccountSettings({
-      schemaVersion: 1,
-      included: false,
-      accountConsentGeneration: 'revoked',
-      updatedAt: timeline[0].observedAt,
-    }),
-    false,
-    label
-  );
-  assert.equal(
-    isConfigurationHistoryCloudAccountSettings({ schemaVersion: 1, included: 'yes', updatedAt: '2026-12-09T00:00:00.000Z' }),
-    false,
-    label
-  );
-
-  // Purge commands.
-  const purge = {
-    kind: 'configuration-history-purge',
-    schemaVersion: 1,
-    provider: 'azure',
-    requestId: 'purge-1',
-    companyId: 'company-1',
-    companyConsentGeneration: 'consent-company-1',
-    reason: 'disabled',
-    requestedAt: '2026-12-09T00:00:00.000Z',
-  };
-  assert.equal(isConfigurationHistoryPurgeCommand(purge), true, label);
-  assert.equal(isConfigurationHistoryPurgeCommand({ ...purge, reason: 'account-removed' }), false, `${label}: account removal names the account`);
-  const removed = { ...purge, reason: 'account-removed', cloudAccountId: 'account-1', accountConsentGeneration: 'consent-account-1' };
-  assert.equal(isConfigurationHistoryPurgeCommand(removed), true, label);
-  assert.equal(isConfigurationHistoryPurgeCommand({ ...removed, companyConsentGeneration: undefined }), false, label);
-  assert.equal(isConfigurationHistoryPurgeCommand({ ...removed, reason: 'disabled' }), false, label);
-  assert.equal(isConfigurationHistoryPurgeCommand({ ...removed, reason: 'scope-offboarded', providerScopeId: 'sub-1' }), false, label);
-  assert.equal(
-    isConfigurationHistoryPurgeCommand({
-      ...removed,
-      reason: 'scope-offboarded',
-      providerScopeId: 'sub-1',
-      scopeRegistrationRevision: 'registration-1',
-    }),
-    true,
-    label
-  );
-  assert.equal(isConfigurationHistoryPurgeCommand({ ...purge, kind: 'other' }), false, label);
 }
 
 console.log('configuration history contracts: ok');

@@ -9,11 +9,8 @@ import {
   CONFIGURATION_HISTORY_SCHEMA_VERSION,
   type ConfigurationHistoryBody,
   type ConfigurationHistoryChangeReason,
-  type ConfigurationHistoryCloudAccountSettings,
-  type ConfigurationHistoryCompanySettings,
   type ConfigurationHistoryIndex,
   type ConfigurationHistoryObservation,
-  type ConfigurationHistoryPurgeCommand,
   type ConfigurationHistoryRebaselineReason,
   type ConfigurationHistoryVersion,
 } from './configurationHistory';
@@ -104,27 +101,6 @@ export function resolveConfigurationHistoryVersionAt(
   return found;
 }
 
-export function isConfigurationHistoryCompanySettings(value: unknown): value is ConfigurationHistoryCompanySettings {
-  return (
-    isRecord(value) &&
-    value.schemaVersion === CONFIGURATION_HISTORY_SCHEMA_VERSION &&
-    typeof value.enabled === 'boolean' &&
-    (value.enabled ? isStorageId(value.companyConsentGeneration) : value.companyConsentGeneration === undefined) &&
-    isConfigurationHistoryRetentionDays(value.retentionDays) &&
-    isTimestamp(value.updatedAt)
-  );
-}
-
-export function isConfigurationHistoryCloudAccountSettings(value: unknown): value is ConfigurationHistoryCloudAccountSettings {
-  return (
-    isRecord(value) &&
-    value.schemaVersion === CONFIGURATION_HISTORY_SCHEMA_VERSION &&
-    typeof value.included === 'boolean' &&
-    (value.included ? isStorageId(value.accountConsentGeneration) : value.accountConsentGeneration === undefined) &&
-    isTimestamp(value.updatedAt)
-  );
-}
-
 function isAttribution(value: unknown, observedAt: string): boolean {
   if (value === undefined) return true;
   if (!isRecord(value) || !ATTRIBUTION_STATUSES.has(value.status as string)) return false;
@@ -196,15 +172,7 @@ export function isConfigurationHistoryIndex(value: unknown): value is Configurat
 function isIndexUnsafe(value: unknown): value is ConfigurationHistoryIndex {
   if (!isRecord(value) || value.schemaVersion !== CONFIGURATION_HISTORY_SCHEMA_VERSION) return false;
   if (!PROVIDERS.has(value.provider as string)) return false;
-  for (const key of [
-    'companyId',
-    'companyConsentGeneration',
-    'cloudAccountId',
-    'accountConsentGeneration',
-    'providerScopeId',
-    'scopeRegistrationRevision',
-    'timelineId',
-  ] as const) {
+  for (const key of ['companyId', 'cloudAccountId', 'providerScopeId', 'scopeRegistrationRevision', 'timelineId'] as const) {
     if (!isStorageId(value[key])) return false;
   }
   if (!isNonEmptyString(value.resourceId) || !isNonEmptyString(value.resourceType)) return false;
@@ -248,15 +216,4 @@ export function isConfigurationHistoryBody(value: unknown): value is Configurati
   } catch {
     return false;
   }
-}
-
-export function isConfigurationHistoryPurgeCommand(value: unknown): value is ConfigurationHistoryPurgeCommand {
-  if (!isRecord(value) || value.kind !== 'configuration-history-purge' || value.schemaVersion !== CONFIGURATION_HISTORY_SCHEMA_VERSION) return false;
-  if (!PROVIDERS.has(value.provider as string) || !isStorageId(value.requestId) || !isTimestamp(value.requestedAt)) return false;
-  if (!isStorageId(value.companyId) || !isStorageId(value.companyConsentGeneration)) return false;
-  const noScope = value.providerScopeId === undefined && value.scopeRegistrationRevision === undefined;
-  if (value.reason === 'disabled') return noScope && value.cloudAccountId === undefined && value.accountConsentGeneration === undefined;
-  if (!isStorageId(value.cloudAccountId) || !isStorageId(value.accountConsentGeneration)) return false;
-  if (value.reason === 'account-removed' || value.reason === 'account-offboarded') return noScope;
-  return value.reason === 'scope-offboarded' && isStorageId(value.providerScopeId) && isStorageId(value.scopeRegistrationRevision);
 }

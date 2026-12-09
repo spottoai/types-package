@@ -3,9 +3,9 @@ import type { ProviderName } from './provider';
 /**
  * Configuration history contracts.
  *
- * Provider engines write the stored artifacts (index, body, coverage, purge outcome) and own their paths;
- * the API reads them under current authorization and serves the generic DTOs below. The API writes the
- * settings and publishes purge commands. Per-type projection catalogues stay in the provider engines.
+ * Provider engines write the index, body and coverage artifacts and own their paths.
+ * The API reads them under current authorization and serves the generic DTOs below.
+ * Enablement and company deletion use their existing contracts.
  *
  * Core feature: core/specs/monitoring/configuration-history/configuration-history.md
  */
@@ -40,6 +40,7 @@ export const CONFIGURATION_HISTORY_GAP_REASONS = [
   'collection-cached',
   'permission-limited',
   'capture-failed',
+  'not-captured',
 ] as const;
 export type ConfigurationHistoryGapReason = (typeof CONFIGURATION_HISTORY_GAP_REASONS)[number];
 
@@ -57,30 +58,6 @@ export type ConfigurationHistoryResourceSupport = 'supported' | 'unsupported';
 
 /** Result of comparing two points in time. `unknown` means a gap prevents a confident answer. */
 export type ConfigurationHistoryIntervalState = 'changed' | 'unchanged' | 'unknown';
-
-// ---------------------------------------------------------------------------
-// Settings (API-written, engine-read)
-// ---------------------------------------------------------------------------
-
-/** Company consent. Missing settings mean not enabled. */
-export type ConfigurationHistoryCompanySettings = {
-  schemaVersion: typeof CONFIGURATION_HISTORY_SCHEMA_VERSION;
-  /** Effective retention window in days, 1 to CONFIGURATION_HISTORY_MAX_RETENTION_DAYS. */
-  retentionDays: number;
-  updatedAt: string;
-} & ({ enabled: true; companyConsentGeneration: string } | { enabled: false; companyConsentGeneration?: never });
-
-/** Per-cloud-account inclusion. Only meaningful while the company setting is enabled. */
-export type ConfigurationHistoryCloudAccountSettings = {
-  schemaVersion: typeof CONFIGURATION_HISTORY_SCHEMA_VERSION;
-  updatedAt: string;
-} & ({ included: true; accountConsentGeneration: string } | { included: false; accountConsentGeneration?: never });
-
-/** Request body for the company settings update; cloud accounts omitted from the list keep their inclusion. */
-export interface ConfigurationHistorySettingsUpdateRequest {
-  enabled: boolean;
-  cloudAccounts?: Array<{ cloudAccountId: string; included: boolean }>;
-}
 
 // ---------------------------------------------------------------------------
 // Stored artifacts (engine-written)
@@ -118,7 +95,7 @@ export interface ConfigurationHistoryAttributionCandidate {
 
 /**
  * `linked`: candidates found. `none-found`: activity was available and had no match.
- * `unavailable`: activity evidence could not be read. `pending`: late reconciliation may still add candidates.
+ * `unavailable`: activity evidence could not cover the complete window. `pending`: late reconciliation may still add candidates.
  */
 export type ConfigurationHistoryAttributionStatus = 'linked' | 'none-found' | 'unavailable' | 'pending';
 
@@ -147,9 +124,7 @@ export type ConfigurationHistoryVersion = ConfigurationHistoryObservation & {
 export interface ConfigurationHistoryScope {
   provider: ProviderName;
   companyId: string;
-  companyConsentGeneration: string;
   cloudAccountId: string;
-  accountConsentGeneration: string;
   /** Native scope ID: Azure subscription ID or AWS account ID. */
   providerScopeId: string;
   scopeRegistrationRevision: string;
@@ -203,50 +178,6 @@ export interface ConfigurationHistoryCoverage extends ConfigurationHistoryScope 
   complete: boolean;
   types: ConfigurationHistoryTypeCoverage[];
 }
-
-// ---------------------------------------------------------------------------
-// Purge (API -> engine command, engine-written outcome)
-// ---------------------------------------------------------------------------
-
-/** A durable revocation. Its target stays the same if the company or account opts back in. */
-export type ConfigurationHistoryPurgeTarget = Pick<ConfigurationHistoryScope, 'provider' | 'companyId' | 'companyConsentGeneration'> &
-  (
-    | {
-        reason: 'disabled';
-        cloudAccountId?: never;
-        accountConsentGeneration?: never;
-        providerScopeId?: never;
-        scopeRegistrationRevision?: never;
-      }
-    | (Pick<ConfigurationHistoryScope, 'cloudAccountId' | 'accountConsentGeneration'> & {
-        reason: 'account-removed' | 'account-offboarded';
-        providerScopeId?: never;
-        scopeRegistrationRevision?: never;
-      })
-    | (Pick<ConfigurationHistoryScope, 'cloudAccountId' | 'accountConsentGeneration' | 'providerScopeId' | 'scopeRegistrationRevision'> & {
-        reason: 'scope-offboarded';
-      })
-  );
-
-export type ConfigurationHistoryPurgeReason = ConfigurationHistoryPurgeTarget['reason'];
-
-export type ConfigurationHistoryPurgeCommand = ConfigurationHistoryPurgeTarget & {
-  kind: 'configuration-history-purge';
-  schemaVersion: typeof CONFIGURATION_HISTORY_SCHEMA_VERSION;
-  requestId: string;
-  requestedAt: string;
-};
-
-export type ConfigurationHistoryPurgeStatus = 'completed' | 'failed';
-
-export type ConfigurationHistoryPurgeOutcome = ConfigurationHistoryPurgeTarget & {
-  schemaVersion: typeof CONFIGURATION_HISTORY_SCHEMA_VERSION;
-  requestId: string;
-  status: ConfigurationHistoryPurgeStatus;
-  completedAt: string;
-  deletedObjectCount?: number;
-  reasonCode?: string;
-};
 
 // ---------------------------------------------------------------------------
 // Public API DTOs (generic; no provider-service branches)
