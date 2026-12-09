@@ -1,5 +1,7 @@
 export * from './artifactGeneration';
 export * from './capabilityPassport';
+export * from './configurationHistory';
+export * from './configurationHistoryValidation';
 export * from './pagination';
 export * from './portalViewHistory';
 export * from './provider';
