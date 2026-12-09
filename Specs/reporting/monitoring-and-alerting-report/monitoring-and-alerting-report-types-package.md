@@ -160,6 +160,20 @@ and are designed in the
   timing, query criterion count, configured route, related rule IDs or measured
   firing counts as applicable. The list contains review candidates. Query text,
   private detection fingerprints and receiver identities stay out of the report.
+  An enabled Azure rule definition can also carry `effectiveRouting`, the
+  scan's assessment after applicable alert processing rules. The outcome
+  is `configured`, `verified-gap`, `suppressed`, or `unverified`. A verified
+  gap or unverified outcome carries a reason code. A confirmed missing
+  or empty action group is a gap when the scan establishes no alternate
+  route. A group outside authorized scope and a readable group in another
+  subscription whose effective route remains unresolved have distinct
+  unverified reasons. These outcomes describe routing configuration.
+  Delivery verification stays separate. When readiness totals are
+  present, retained rule outcomes cannot exceed their corresponding totals.
+  If an API response withholds a rule's action group, the rule's published
+  assessment becomes unverified with reason `outside-authorized-scope`.
+  Older reports can omit the field. Upgrade the shared validators in the
+  API and Portal before the engine emits it.
   Query text, log dimension values, author notes and raw receiver values
   stay in their protected sources.
 - `openAlerts`: bounded rows with instance and rule references, target,

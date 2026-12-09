@@ -442,7 +442,8 @@ export interface AIChatWorkspaceExternalLink {
   kind: 'external';
   label: string;
   externalUrl: string;
-  externalHost: 'portal.azure.com' | 'learn.microsoft.com';
+  /** Product guides on docs.spotto.ai link to the page's web version, never its Markdown rendition. */
+  externalHost: 'portal.azure.com' | 'learn.microsoft.com' | 'docs.spotto.ai';
 }
 
 export type AIChatWorkspaceLink = AIChatWorkspaceInternalLink | AIChatWorkspaceExternalLink;

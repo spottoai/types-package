@@ -154,6 +154,13 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
       accepts({ ...awsReport, rules: rows({ ...awsReport.rules.rows[0], actionGroupIds: ['azure-group'] }, awsReport.rules.rows[1]) }),
       false
     );
+    assert.equal(
+      accepts({
+        ...awsReport,
+        rules: rows({ ...awsReport.rules.rows[0], effectiveRouting: { state: 'configured' } }, awsReport.rules.rows[1]),
+      }),
+      false
+    );
   });
 
   test(`${format} bounds SNS routing data to observed topics and opaque foreign references`, () => {
@@ -879,6 +886,65 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...mapReport })), true);
     assert.equal(isMonitoringReportEvidence(fixture, binding), true);
     assert.equal(accepts({ activity: { state: 'permission-denied' }, openAlerts: { state: 'permission-denied' } }), true);
+  });
+
+  test(`${format} validates optional effective routing on enabled Azure rule definitions`, () => {
+    const withRouting = effectiveRouting => ({ ...mapReport, rules: rows({ ...ruleOne, effectiveRouting }, inventoryOnly) });
+    for (const routing of [
+      undefined,
+      { state: 'configured' },
+      { state: 'suppressed' },
+      { state: 'verified-gap', reason: 'action-group-not-found' },
+      { state: 'verified-gap', reason: 'action-group-no-receivers' },
+      { state: 'unverified', reason: 'outside-authorized-scope' },
+      { state: 'unverified', reason: 'cross-subscription-action-group' },
+    ]) {
+      const report = withRouting(routing);
+      assert.equal(accepts(report), true);
+      assert.equal(isMonitoringReportResponse(publicProjection({ ...fixture.report, ...report })), true);
+    }
+    for (const routing of [
+      null,
+      { state: 'missing' },
+      { state: 'verified-gap' },
+      { state: 'unverified', reason: 'action-group-not-found' },
+      { state: 'verified-gap', reason: 'outside-authorized-scope' },
+      { state: 'configured', reason: 'action-group-no-receivers' },
+      { state: 'unverified', reason: 'raw provider error' },
+      { state: 'unverified', reason: 'action-group-unreadable', destinationId: 'private-destination' },
+    ]) {
+      assert.equal(accepts(withRouting(routing)), false);
+    }
+    const effectiveRouting = { state: 'suppressed' };
+    const disabled = { ...ruleOne, id: 'rule-disabled', state: 'disabled', matchedConditionIds: [], settingComparisons: undefined };
+    assert.equal(accepts({ rules: rows(ruleOne, disabled) }), true);
+    assert.equal(accepts({ rules: rows(ruleOne, { ...disabled, effectiveRouting }) }), false);
+    assert.equal(accepts({ rules: rows(ruleOne, { ...inventoryOnly, effectiveRouting }) }), false);
+  });
+
+  test(`${format} reconciles retained routing outcomes with readiness and withholds unauthorized destination evidence`, () => {
+    const effectiveRouting = { state: 'unverified', reason: 'cross-subscription-action-group' };
+    const report = {
+      ...fixture.report,
+      ...mapReport,
+      rules: rows({ ...ruleOne, effectiveRouting }, inventoryOnly),
+      ruleInventory: [{ family: 'metric-rules', definitions: { enabled: 1, disabled: 0, stateUnknown: 0 } }],
+      responseReadiness: { enabledRules: { totalCount: 1, configured: 0, verifiedGaps: 0, suppressed: 0, unverified: 1 } },
+    };
+    assert.equal(accepts(report), true);
+    assert.equal(
+      accepts({
+        ...report,
+        responseReadiness: { enabledRules: { totalCount: 1, configured: 1, verifiedGaps: 0, suppressed: 0, unverified: 0 } },
+      }),
+      false
+    );
+    const scoped = api.withholdMonitoringReportNodes(report, new Set(['ag-app-alerts']));
+    assert.equal(scoped.responseReadiness, undefined);
+    assert.deepEqual(scoped.rules.rows[0].effectiveRouting, { state: 'unverified', reason: 'outside-authorized-scope' });
+    assert.equal(scoped.rules.rows[1], inventoryOnly);
+    assert.deepEqual(report.rules.rows[0].effectiveRouting, effectiveRouting);
+    assert.equal(isMonitoringReportResponse(publicProjection(scoped)), true);
   });
 
   test(`${format} validates rule quality evidence without accepting raw rule payloads`, () => {

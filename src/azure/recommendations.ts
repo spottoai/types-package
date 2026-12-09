@@ -885,10 +885,10 @@ export interface RecommendationActionPermissionErrorResponse {
   accessGrant?: { cloudAccountId: string; fixType: RecommendationActionFixType };
 }
 
-/** A discrete, server-validated size or tier selected from an offered alternative. */
-export interface RecommendationActionParameters {
-  targetSku: string;
-}
+/** The user-selected input to an immediate recommendation action. Each action admits its own input. */
+export type RecommendationActionParameters =
+  | { targetSku: string; actionGroupName?: never }
+  | { targetSku?: never; actionGroupName: string };
 
 /** Binds a confirmed change to a specific verified action and review. */
 export interface RecommendationActionSelection {

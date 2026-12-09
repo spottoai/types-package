@@ -40,6 +40,8 @@ import {
   MONITORING_REPORT_COMPARISON_OPERATORS,
   MONITORING_REPORT_CONFIGURATION_SOURCES,
   MONITORING_REPORT_COST_COMPONENTS,
+  MONITORING_REPORT_EFFECTIVE_ROUTING_GAP_REASONS,
+  MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS,
   MONITORING_REPORT_LOG_AGGREGATIONS,
   MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS,
   MONITORING_REPORT_LIMITS,
@@ -71,6 +73,7 @@ import {
   type MonitoringReportEvidenceBinding,
   type MonitoringReportEvidenceRef,
   type MonitoringReportEvidence,
+  type MonitoringReportEffectiveRouting,
   type MonitoringReportFinding,
   type MonitoringReportMetricCriterion,
   type MonitoringReportMetricDimension,
@@ -230,11 +233,19 @@ function isRuleInventory(value: unknown): value is MonitoringReportRuleInventory
   );
 }
 
-function isResponseReadiness(value: unknown, inventory: readonly MonitoringReportRuleInventory[]): boolean {
+function isResponseReadiness(
+  value: unknown,
+  inventory: readonly MonitoringReportRuleInventory[],
+  retainedRules: readonly MonitoringReportRule[]
+): boolean {
   if (!hasShape(value, ['enabledRules'])) return false;
   const rules = value.enabledRules;
   if (!hasShape(rules, ['totalCount', 'configured', 'verifiedGaps', 'suppressed', 'unverified'], ['deliveryVerified'])) return false;
   const { totalCount, configured, verifiedGaps, suppressed, unverified, deliveryVerified } = rules;
+  const retained = { configured: 0, 'verified-gap': 0, suppressed: 0, unverified: 0 };
+  for (const { effectiveRouting } of retainedRules) {
+    if (effectiveRouting) retained[effectiveRouting.state]++;
+  }
   return (
     isCount(totalCount) &&
     isCount(configured) &&
@@ -242,6 +253,10 @@ function isResponseReadiness(value: unknown, inventory: readonly MonitoringRepor
     isCount(suppressed) &&
     isCount(unverified) &&
     configured + verifiedGaps + suppressed + unverified === totalCount &&
+    retained.configured <= configured &&
+    retained['verified-gap'] <= verifiedGaps &&
+    retained.suppressed <= suppressed &&
+    retained.unverified <= unverified &&
     (deliveryVerified === undefined || (isCount(deliveryVerified) && deliveryVerified <= configured)) &&
     inventory.some(row => row.definitions !== undefined) &&
     totalCount === inventory.reduce((sum, row) => sum + (row.definitions?.enabled ?? 0), 0)
@@ -902,6 +917,15 @@ function isCloudWatchAlarm(value: unknown, generatedAt: string): boolean {
   );
 }
 
+function isEffectiveRouting(value: unknown): value is MonitoringReportEffectiveRouting {
+  if (hasShape(value, ['state']) && isOneOf(value.state, ['configured', 'suppressed'])) return true;
+  if (!hasShape(value, ['state', 'reason'])) return false;
+  return (
+    (value.state === 'verified-gap' && isOneOf(value.reason, MONITORING_REPORT_EFFECTIVE_ROUTING_GAP_REASONS)) ||
+    (value.state === 'unverified' && isOneOf(value.reason, MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS))
+  );
+}
+
 function isRule(value: unknown, generatedAt: string, aws: boolean): value is MonitoringReportRule {
   const required = ['id', 'name', 'family', 'state', 'detail', 'scope', 'actionGroupIds', 'matchedConditionIds', 'evidence'];
   if (
@@ -914,6 +938,7 @@ function isRule(value: unknown, generatedAt: string, aws: boolean): value is Mon
       'qualityFindings',
       'activity',
       'cloudWatch',
+      'effectiveRouting',
     ]) ||
     !isId(value.id) ||
     !isLabel(value.name) ||
@@ -930,7 +955,9 @@ function isRule(value: unknown, generatedAt: string, aws: boolean): value is Mon
       (!isOneOf(value.resolution, ['automatic', 'manual']) || !isOneOf(value.family, ['metric-rules', 'log-search-rules']))) ||
     (value.muteActionsDurationSeconds !== undefined && (value.family !== 'log-search-rules' || !isSeconds(value.muteActionsDurationSeconds))) ||
     (value.activity !== undefined && !isRuleActivity(value.activity, aws)) ||
-    (value.cloudWatch !== undefined && (value.detail !== 'definition' || !isCloudWatchAlarm(value.cloudWatch, generatedAt)))
+    (value.cloudWatch !== undefined && (value.detail !== 'definition' || !isCloudWatchAlarm(value.cloudWatch, generatedAt))) ||
+    (value.effectiveRouting !== undefined &&
+      (aws || value.detail !== 'definition' || value.state !== 'enabled' || !isEffectiveRouting(value.effectiveRouting)))
   )
     return false;
   const { settingComparisons, matchedConditionIds, qualityFindings } = value;
@@ -1819,7 +1846,7 @@ function isScopeData(
     !ruleInventory.every(isRuleInventory) ||
     !ruleInventory.every(row => isOneOf(row.family, allowedFamilies)) ||
     !isUnique(ruleInventory, row => row.family) ||
-    (value.responseReadiness !== undefined && !isResponseReadiness(value.responseReadiness, ruleInventory)) ||
+    (value.responseReadiness !== undefined && !isResponseReadiness(value.responseReadiness, ruleInventory, rules?.rows ?? [])) ||
     !isConditionCounts(criticalConditions) ||
     !isRows(findings, LIMITS.findings, isFinding) ||
     !isRows(actions, LIMITS.actions, isAction) ||

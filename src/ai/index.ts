@@ -445,7 +445,8 @@ export interface AIPlannerOutput {
   successCriteria: string[];
 }
 
-export type AICitationSourceType = 'toolResult' | 'pageData' | 'document' | 'metric' | 'log' | string;
+/** `productDoc`: a product guide read from the documentation site; `locator` is the page's web URL. */
+export type AICitationSourceType = 'toolResult' | 'pageData' | 'document' | 'metric' | 'log' | 'productDoc' | string;
 
 export interface AIEvidencePayloadMeta {
   payloadShape?: 'summary' | 'compact' | 'full';
