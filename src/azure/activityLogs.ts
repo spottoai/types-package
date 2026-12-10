@@ -49,6 +49,18 @@ export interface PortalActivityLogSource {
   };
 }
 
+export type AzureConfigurationPropertyValue = string | number | boolean | null;
+
+export interface AzureConfigurationChange {
+  /** The collector checked the complete matching window for competing records. */
+  association?: 'unique-complete-window';
+  source: 'azure-resource-graph';
+  observedAt: string;
+  changeType: 'create' | 'update' | 'delete';
+  changedBy?: string;
+  properties: { path: string; before?: AzureConfigurationPropertyValue; after?: AzureConfigurationPropertyValue }[];
+}
+
 export interface PortalActivityLogEntry {
   /**
    * Stable identity for the collapsed activity group within one subscription.
@@ -87,6 +99,8 @@ export interface PortalActivityLogEntry {
   isPlatformEvent: boolean;
   importance: PortalActivityLogImportance;
   classification?: PortalActivityLogClassification;
+  /** Bounded allowlisted Azure Resource Graph changes correlated with this activity group. */
+  configurationChanges?: AzureConfigurationChange[];
 }
 
 export interface PortalActivityLogSuppressedSummary {

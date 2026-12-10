@@ -49,6 +49,7 @@ export const MONITORING_REPORT_LIMITS = {
   dataCollectionInputs: 30,
   eventChannels: 30,
   coverageResources: 500,
+  priorityProofs: 500,
   previousActionIds: 4,
 } as const;
 
@@ -60,6 +61,7 @@ export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
   'smart-detectors',
   'action-groups',
   'processing-rules',
+  'availability-tests',
   'telemetry',
   /** Resource and subscription diagnostic settings. */
   'diagnostic-settings',
@@ -357,6 +359,8 @@ export interface MonitoringReportAction {
   suggestedOwner?: string;
   verification: string;
   findingId?: string;
+  /** The reviewed alert definition for a resource-specific golden-signal improvement. */
+  recommendedConditionId?: string;
   evidence: MonitoringReportEvidenceRef[];
 }
 
@@ -450,9 +454,7 @@ export type MonitoringReportCost =
       assumptions?: string;
     });
 
-export type MonitoringReportRuleFamily =
-  | (typeof MONITORING_REPORT_RULE_FAMILIES)[number]
-  | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
+export type MonitoringReportRuleFamily = (typeof MONITORING_REPORT_RULE_FAMILIES)[number] | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
 
 export const MONITORING_REPORT_COMPARISON_OPERATORS = ['gt', 'ge', 'lt', 'le', 'eq', 'ne', 'gt-or-lt'] as const;
 
@@ -1026,6 +1028,14 @@ export interface MonitoringReportCoverageSummary {
 export const MONITORING_REPORT_GOLDEN_SIGNALS = ['latency', 'traffic', 'errors', 'saturation'] as const;
 export const MONITORING_REPORT_RESOURCE_STATES = ['confirmed-route', 'unconfirmed-route', 'no-alert', 'unknown', 'excluded'] as const;
 export const MONITORING_REPORT_GOLDEN_SIGNAL_STATES = ['configured', 'missing', 'unknown', 'not-applicable'] as const;
+export const MONITORING_REPORT_RESOURCE_COVERAGE_REASONS = [
+  'web-test-disabled',
+  'web-test-unverified',
+  'configuration-incomplete',
+  'alert-scope-unverified',
+  'monitoring-tier-unverified',
+] as const;
+export const MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS = ['inventory-unavailable', 'monitoring-policy-unavailable'] as const;
 export const MONITORING_REPORT_RESOURCE_TIERS = [
   '24x7',
   '8x5',
@@ -1037,8 +1047,18 @@ export const MONITORING_REPORT_RESOURCE_TIERS = [
 ] as const;
 export type MonitoringReportGoldenSignal = (typeof MONITORING_REPORT_GOLDEN_SIGNALS)[number];
 export type MonitoringReportResourceCoverageState = (typeof MONITORING_REPORT_RESOURCE_STATES)[number];
+export type MonitoringReportResourceCoverageReason = (typeof MONITORING_REPORT_RESOURCE_COVERAGE_REASONS)[number];
+export type MonitoringReportResourceCoverageUnavailableReason = (typeof MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS)[number];
 export type MonitoringReportGoldenSignalState = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_STATES)[number];
+export const MONITORING_REPORT_GOLDEN_SIGNAL_UNKNOWN_REASONS = [
+  'applicability-unreviewed',
+  'configuration-unverified',
+  'rule-signal-unclassified',
+  'monitoring-tier-unverified',
+] as const;
+export type MonitoringReportGoldenSignalUnknownReason = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_UNKNOWN_REASONS)[number];
 export type MonitoringReportResourceTier = (typeof MONITORING_REPORT_RESOURCE_TIERS)[number];
+export type MonitoringReportResourceCriticality = 'critical' | 'non-critical' | 'unknown';
 
 export interface MonitoringReportResourceCoverageCounts {
   confirmedRoute: number;
@@ -1054,13 +1074,23 @@ export interface MonitoringReportResourceCoverageRow {
   environment: MonitoringReportFinding['environment'];
   state: MonitoringReportResourceCoverageState;
   exclusionReason?: 'resource-type' | 'monitor-disable' | 'monitoring-tier';
+  /** Observed reason for a gap or unavailable assessment. */
+  coverageReason?: MonitoringReportResourceCoverageReason;
   /** Classification observed for the configured tier tag in this scan. */
   monitoringTier?: MonitoringReportResourceTier;
+  criticality?: MonitoringReportResourceCriticality;
   /** An enabled alert covering this resource matched the company's configured custom-alert tag. */
   customAlert?: true;
   /** Stable availability check ID, present when the scan verified the linked test's route. */
   availabilityActionId?: string;
-  signals: { signal: MonitoringReportGoldenSignal; state: MonitoringReportGoldenSignalState }[];
+  signals: {
+    signal: MonitoringReportGoldenSignal;
+    state: MonitoringReportGoldenSignalState;
+    /** Evidence needed to distinguish an unknown signal from an expected alert gap. */
+    unknownReason?: MonitoringReportGoldenSignalUnknownReason;
+    /** A reviewed catalogue condition with a deployable intent for this gap. */
+    recommendedConditionId?: string;
+  }[];
 }
 
 export interface MonitoringReportGoldenSignalCounts {
@@ -1075,16 +1105,41 @@ export interface MonitoringReportResourceCoverage {
   version: 'azure-resource-coverage-v1';
   /** Revision of a persisted company monitoring policy bound to this scan. */
   policyRevision?: string;
+  /** Changes only when a setting applied by the scan changes. */
+  scanPolicyRevision?: string;
   /** Includes every eligible and excluded resource from the verified inventory. */
   counts: MonitoringReportResourceCoverageCounts;
   byEnvironment: {
     environment: MonitoringReportFinding['environment']['value'];
     counts: MonitoringReportResourceCoverageCounts;
   }[];
+  /** Complete inventory counts for the tier policy applied by this scan. */
+  byTier?: { tier: MonitoringReportResourceTier; counts: MonitoringReportResourceCoverageCounts }[];
+  /** Complete inventory counts for the resource criticality policy applied by this scan. */
+  byCriticality?: { criticality: MonitoringReportResourceCriticality; counts: MonitoringReportResourceCoverageCounts }[];
   /** Bounded drill-down. Counts include resources omitted from this list. */
   resources: ReportBoundedRows<MonitoringReportResourceCoverageRow>;
   /** Applicable signals are evaluated on eligible resources. */
   signals: MonitoringReportGoldenSignalCounts[];
+}
+
+const METRIC_PROOF_SOURCES = ['inventory', 'metric-rules', 'action-groups', 'processing-rules'] as const;
+export const MONITORING_REPORT_PRIORITY_PROOF_SOURCES = {
+  'metric-route-configured': METRIC_PROOF_SOURCES,
+  'metric-rule-enabled': METRIC_PROOF_SOURCES,
+  'service-health-configured': ['activity-log-rules', 'action-groups'],
+  'golden-signal-configured': METRIC_PROOF_SOURCES,
+  'availability-test-configured': [...METRIC_PROOF_SOURCES, 'availability-tests'],
+  'metric-settings-aligned': ['inventory', 'metric-rules'],
+} as const satisfies Record<string, readonly MonitoringReportSource[]>;
+
+export interface MonitoringReportPriorityProof {
+  actionId: string;
+  /** Unambiguous historical identities for the same finding, if established by the scan. */
+  previousIds?: string[];
+  kind: keyof typeof MONITORING_REPORT_PRIORITY_PROOF_SOURCES;
+  /** Complete scan observations that establish the specific outcome. */
+  sources: MonitoringReportSource[];
 }
 
 /** Comparable evidence from a previous completed report for the same subscription. */
@@ -1102,11 +1157,15 @@ export interface MonitoringReportScopeData {
   criticalConditions: MonitoringReportConditionCounts;
   findings: ReportBoundedRows<MonitoringReportFinding>;
   actions: ReportBoundedRows<MonitoringReportAction>;
+  /** Positive clearing evidence for stable action IDs, independent of the gap list cap. */
+  priorityProofs?: ReportBoundedRows<MonitoringReportPriorityProof>;
   activity: MonitoringReportAlertActivity;
   costs: ReportBoundedRows<MonitoringReportCost>;
   coverageSummary?: MonitoringReportCoverageSummary;
   responseReadiness?: MonitoringReportResponseReadiness;
   resourceCoverage?: MonitoringReportResourceCoverage;
+  /** The known blocker when this scan could not produce inventory coverage. */
+  resourceCoverageUnavailableReason?: MonitoringReportResourceCoverageUnavailableReason;
   posture?: MonitoringReportPosture;
   previousScan?: MonitoringReportPreviousScan;
   /** Optional: the baseline conditions assessed in this report. */

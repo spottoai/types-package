@@ -6,7 +6,13 @@ export interface MonitoringPolicyTag {
 }
 
 export type MonitoringPolicyTier = '24x7' | '8x5' | 'non-monitored';
-export type MonitoringPolicyTierTag = MonitoringPolicyTag & { values: Readonly<Record<string, MonitoringPolicyTier>> };
+type MonitoringPolicyClassifiedTag<Classification extends string> = MonitoringPolicyTag & {
+  values: Readonly<Record<string, Classification>>;
+  /** Use the same tag on the resource group when the resource has no value for the key. */
+  inheritResourceGroup?: true;
+};
+export type MonitoringPolicyTierTag = MonitoringPolicyClassifiedTag<MonitoringPolicyTier>;
+export type MonitoringPolicyCriticalityTag = MonitoringPolicyClassifiedTag<'critical' | 'non-critical'>;
 
 export interface MonitoringEnvironmentWeights {
   production: number;
@@ -18,23 +24,46 @@ export interface MonitoringEnvironmentWeights {
 export interface MonitoringPolicyConfiguration {
   environmentWeights?: MonitoringEnvironmentWeights;
   monitoringTierTag?: MonitoringPolicyTierTag;
+  resourceCriticalityTag?: MonitoringPolicyCriticalityTag;
   customAlertTag?: MonitoringPolicyTag & { value: string };
 }
 
 export interface MonitoringPolicyResponse {
   companyId: string;
+  /** Storage revision for conditional updates. */
   revision: string;
+  /** Revision of the scan-applied tag rules, independent of display weights. */
+  scanPolicyRevision?: string;
   configuration: MonitoringPolicyConfiguration;
 }
 
 const isWeight = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 export const isMonitoringImportance = (value: unknown): value is number => isWeight(value) && value > 0;
-const isTag = (value: Record<string, unknown>) =>
-  (value.source === 'azure' || value.source === 'spotto') && isBoundedPlainText(value.key, 256);
+export const isMonitoringScanPolicyRevision = (value: unknown): value is string => isBoundedPlainText(value, 160);
+const isTag = (value: Record<string, unknown>) => (value.source === 'azure' || value.source === 'spotto') && isBoundedPlainText(value.key, 256);
+
+function isTagMapping(value: unknown, allowed: readonly string[]): boolean {
+  if (
+    !isPlainRecord(value) ||
+    !hasExactlyKeys(value, ['source', 'key', 'values'], ['inheritResourceGroup']) ||
+    !isTag(value) ||
+    !isPlainRecord(value.values) ||
+    (value.inheritResourceGroup !== undefined && value.inheritResourceGroup !== true)
+  )
+    return false;
+  const mappings = Object.entries(value.values);
+  return (
+    mappings.length > 0 &&
+    mappings.length <= 30 &&
+    new Set(mappings.map(([tag]) => tag.trim())).size === mappings.length &&
+    mappings.every(([tag, classification]) => isBoundedPlainText(tag, 256) && typeof classification === 'string' && allowed.includes(classification))
+  );
+}
 
 export function isMonitoringPolicyConfiguration(value: unknown): value is MonitoringPolicyConfiguration {
-  if (!isPlainRecord(value) || !hasExactlyKeys(value, [], ['environmentWeights', 'monitoringTierTag', 'customAlertTag'])) return false;
-  const { environmentWeights, monitoringTierTag, customAlertTag } = value;
+  if (!isPlainRecord(value) || !hasExactlyKeys(value, [], ['environmentWeights', 'monitoringTierTag', 'customAlertTag', 'resourceCriticalityTag']))
+    return false;
+  const { environmentWeights, monitoringTierTag, customAlertTag, resourceCriticalityTag } = value;
   if (
     environmentWeights !== undefined &&
     (!isPlainRecord(environmentWeights) ||
@@ -46,22 +75,8 @@ export function isMonitoringPolicyConfiguration(value: unknown): value is Monito
       environmentWeights.production + environmentWeights.nonProduction + (environmentWeights.mixed ?? 0) + (environmentWeights.unknown ?? 0) === 0)
   )
     return false;
-  if (monitoringTierTag !== undefined) {
-    if (
-      !isPlainRecord(monitoringTierTag) ||
-      !hasExactlyKeys(monitoringTierTag, ['source', 'key', 'values']) ||
-      !isTag(monitoringTierTag) ||
-      !isPlainRecord(monitoringTierTag.values)
-    )
-      return false;
-    const values = Object.entries(monitoringTierTag.values);
-    if (
-      values.length === 0 ||
-      values.length > 30 ||
-      !values.every(([tag, tier]) => isBoundedPlainText(tag, 256) && (tier === '24x7' || tier === '8x5' || tier === 'non-monitored'))
-    )
-      return false;
-  }
+  if (monitoringTierTag !== undefined && !isTagMapping(monitoringTierTag, ['24x7', '8x5', 'non-monitored'])) return false;
+  if (resourceCriticalityTag !== undefined && !isTagMapping(resourceCriticalityTag, ['critical', 'non-critical'])) return false;
   return (
     customAlertTag === undefined ||
     (isPlainRecord(customAlertTag) &&
@@ -74,9 +89,10 @@ export function isMonitoringPolicyConfiguration(value: unknown): value is Monito
 export function isMonitoringPolicyResponse(value: unknown): value is MonitoringPolicyResponse {
   return (
     isPlainRecord(value) &&
-    hasExactlyKeys(value, ['companyId', 'revision', 'configuration']) &&
+    hasExactlyKeys(value, ['companyId', 'revision', 'configuration'], ['scanPolicyRevision']) &&
     isReportEntityId(value.companyId) &&
     isBoundedPlainText(value.revision, 160) &&
+    (value.scanPolicyRevision === undefined || isMonitoringScanPolicyRevision(value.scanPolicyRevision)) &&
     isMonitoringPolicyConfiguration(value.configuration)
   );
 }

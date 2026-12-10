@@ -60,7 +60,7 @@ test('inventory coverage preserves complete totals and admits only verified web 
     counts,
     byEnvironment: [{ environment: 'production', counts }],
     resources: rows(row),
-    signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map((signal) => ({
+    signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({
       signal,
       configured: Number(signal === 'errors'),
       missing: 0,
@@ -70,9 +70,20 @@ test('inventory coverage preserves complete totals and admits only verified web 
   };
   assert.equal(esm.isMonitoringReportResponse(publicProjection({ ...fixture.report, resourceCoverage })), true);
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage })), true);
+  const signalEvidence = { signal: 'latency', state: 'unknown', unknownReason: 'applicability-unreviewed' };
+  const unknownSignalCoverage = {
+    ...resourceCoverage,
+    resources: rows({ ...row, signals: row.signals.map(signal => (signal.signal === 'latency' ? signalEvidence : signal)) }),
+    signals: resourceCoverage.signals.map(signal => (signal.signal === 'latency' ? { ...signal, unknown: 1, notApplicable: 0 } : signal)),
+  };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: unknownSignalCoverage })), true);
+  unknownSignalCoverage.resources.rows[0].signals[0] = { ...signalEvidence, state: 'missing' };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: unknownSignalCoverage })), false);
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...resourceCoverage, byEnvironment: [] } })), false);
   assert.equal(
-    cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...resourceCoverage, resources: rows({ ...row, signals: row.signals.slice(1) }) } })),
+    cjs.isMonitoringReportEvidence(
+      withReport({ resourceCoverage: { ...resourceCoverage, resources: rows({ ...row, signals: row.signals.slice(1) }) } })
+    ),
     false
   );
   assert.equal(
@@ -94,12 +105,27 @@ test('inventory coverage preserves complete totals and admits only verified web 
   const policyCoverage = {
     ...resourceCoverage,
     policyRevision: 'revision-1',
+    scanPolicyRevision: 'scan-revision-1',
     counts: policyCounts,
     byEnvironment: [{ environment: 'production', counts: policyCounts }],
-    resources: rows({ ...row, customAlert: true }, excluded),
+    byTier: [
+      { tier: '24x7', counts },
+      { tier: 'non-monitored', counts: { ...counts, confirmedRoute: 0, excluded: 1 } },
+    ],
+    byCriticality: [{ criticality: 'critical', counts: policyCounts }],
+    resources: rows({ ...row, customAlert: true, monitoringTier: '24x7', criticality: 'critical' }, { ...excluded, criticality: 'critical' }),
   };
   assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: policyCoverage })), true);
   assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, policyRevision: undefined } })), false);
+  assert.equal(
+    esm.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, byTier: policyCoverage.byTier.slice(0, 1) } })),
+    false
+  );
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, byCriticality: [] } })), false);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, scanPolicyRevision: '' } })), false);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage, resourceCoverageUnavailableReason: 'inventory-unavailable' })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverageUnavailableReason: 'inventory-unavailable' })), true);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverageUnavailableReason: 'other' })), false);
   assert.equal(
     cjs.isMonitoringReportEvidence(
       withReport({ resourceCoverage: { ...policyCoverage, resources: rows(row, { ...excluded, signals: row.signals }) } })
@@ -108,15 +134,60 @@ test('inventory coverage preserves complete totals and admits only verified web 
   );
 });
 
+test('priority proofs require unique action identities and complete comparable source observations', () => {
+  const historicalId = 'c'.repeat(64);
+  const row = { actionId: 'b'.repeat(64), previousIds: [historicalId], kind: 'metric-settings-aligned', sources: ['inventory', 'metric-rules'] };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row) })), true);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row, row) })), false);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ priorityProofs: rows({ ...row, sources: ['metric-rules', 'metric-rules'] }) })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows({ ...row, actionId: 'human-readable-name' }) })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows({ ...row, previousIds: [row.actionId] }) })), false);
+  const active = { ...fixture.report.actions.rows[0], previousIds: [historicalId] };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row), actions: rows(active) })), false);
+  const permissionDenied = fixture.report.sources.map(entry =>
+    entry.source === 'metric-rules' ? { ...entry, coverage: { state: 'permission-denied' } } : entry
+  );
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row), sources: permissionDenied })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows() })), true);
+});
+
+test('an availability proof requires the independently observed web-test source', () => {
+  const kind = 'availability-test-configured';
+  const required = cjs.MONITORING_REPORT_PRIORITY_PROOF_SOURCES[kind];
+  const coverage = { state: 'complete', observedAtUtc: window.throughExclusive, generationId: 'route-observation' };
+  const bySource = new Map(fixture.report.sources.map(entry => [entry.source, entry]));
+  for (const source of required) bySource.set(source, { source, coverage });
+  const sources = [...bySource.values()];
+  const row = { actionId: 'e'.repeat(64), kind, sources: required };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ sources, priorityProofs: rows(row) })), true);
+  assert.equal(
+    esm.isMonitoringReportEvidence(withReport({ sources: sources.filter(entry => entry.source !== 'availability-tests'), priorityProofs: rows(row) })),
+    false
+  );
+  assert.equal(
+    cjs.isMonitoringReportEvidence(withReport({ sources, priorityProofs: rows({ ...row, sources: required.filter(source => source !== 'availability-tests') }) })),
+    false
+  );
+});
+
 test('monitoring actions cannot share a current or previous identity', () => {
   const action = fixture.report.actions.rows[0];
   const next = { ...action, id: 'second-action', previousIds: ['legacy-action'] };
-  assert.equal(
-    cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: ['another-legacy-action'] }, next) })),
-    true
-  );
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: ['another-legacy-action'] }, next) })), true);
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: ['legacy-action'] }, next) })), false);
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: [next.id] }, next) })), false);
+});
+
+test('reviewed draft conditions are admitted only on resource-specific golden-signal actions', () => {
+  const action = {
+    ...fixture.report.actions.rows[0],
+    target: { kind: 'resource', id: 'example-resource', label: 'Example' },
+    priority: 5,
+    kind: 'add-monitoring',
+    recommendedConditionId: 'golden-example',
+  };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows(action) })), true);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, kind: 'verify' }) })), false);
 });
 
 test('both package entrypoints validate monitoring policy, recorded receipts and completed rechecks', () => {
@@ -136,15 +207,23 @@ test('both package entrypoints validate monitoring policy, recorded receipts and
   const verification = { state: 'verified', observedAtUtc: receipt.recordedAtUtc, runId: 'completed-scan' };
   for (const contracts of [cjs, esm]) {
     assert.equal(contracts.isMonitoringPolicyResponse(policy), true);
+    assert.equal(contracts.isMonitoringPolicyResponse({ ...policy, scanPolicyRevision: 'scan-revision-1' }), true);
+    assert.equal(contracts.isMonitoringPolicyResponse({ ...policy, scanPolicyRevision: 42 }), false);
     assert.equal(contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0 } }), false);
     assert.equal(
-      contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0, unknown: 5 } }),
+      contracts.isMonitoringPolicyConfiguration({
+        resourceCriticalityTag: { source: 'spotto', key: 'workload-criticality', values: { essential: 'critical' } },
+      }),
       true
     );
     assert.equal(
-      contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 70, nonProduction: 30, mixed: 101 } }),
+      contracts.isMonitoringPolicyConfiguration({
+        resourceCriticalityTag: { source: 'spotto', key: 'workload-criticality', values: { essential: 'high' } },
+      }),
       false
     );
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0, unknown: 5 } }), true);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 70, nonProduction: 30, mixed: 101 } }), false);
     assert.equal(contracts.isMonitoringImportance(100), true);
     assert.equal(contracts.isMonitoringImportance(0), false);
     assert.equal(contracts.isMonitoringImportance('20'), false);
@@ -155,6 +234,28 @@ test('both package entrypoints validate monitoring policy, recorded receipts and
     assert.equal(contracts.isMonitoringDeliveryReceipt({ ...receipt, channels: ['email', 'email'] }), false);
     assert.equal(contracts.isMonitoringPriorityVerification(verification), true);
     assert.equal(contracts.isMonitoringPriorityVerification({ state: 'verified', runId: 'completed-scan' }), false);
+  }
+});
+
+test('resource-group fallback is opt-in for classified monitoring tags only', () => {
+  for (const contracts of [cjs, esm]) {
+    const tier = { source: 'azure', key: 'ServiceLevel', values: { retired: 'non-monitored' } };
+    const criticality = { source: 'spotto', key: 'Safety', values: { essential: 'critical' } };
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ monitoringTierTag: tier, resourceCriticalityTag: criticality }), true);
+    assert.equal(
+      contracts.isMonitoringPolicyConfiguration({
+        monitoringTierTag: { ...tier, inheritResourceGroup: true },
+        resourceCriticalityTag: { ...criticality, inheritResourceGroup: true },
+      }),
+      true
+    );
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ monitoringTierTag: { ...tier, inheritResourceGroup: false } }), false);
+    assert.equal(
+      contracts.isMonitoringPolicyConfiguration({
+        customAlertTag: { source: 'azure', key: 'Team', value: 'oncall', inheritResourceGroup: true },
+      }),
+      false
+    );
   }
 });
 
@@ -396,10 +497,7 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, firingDetail), duplicates), false);
     const relabeled = { ...firingDetail, target: { ...firingDetail.target, label: 'Example workspace' } };
     assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, relabeled), duplicates), false);
-    assert.equal(
-      isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, { ...firingDetail, severity: 'sev3' }), duplicates),
-      true
-    );
+    assert.equal(isMonitoringReportDetailPage(detailPage('activity', 0, firingDetail, { ...firingDetail, severity: 'sev3' }), duplicates), true);
   });
 
   test(`${format} accepts caller kind without a pseudonym and an unclassified observed caller`, () => {
@@ -1165,7 +1263,10 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     const acceptsCriterion = entry => accepts({ sources, rules: rows(ruleOne, { ...rule, signal: { ...rule.signal, criteria: rows(entry) } }) });
     assert.equal(acceptsCriterion(criterion), true);
     assert.equal(acceptsCriterion({ ...criterion, query: 'Perf | take 1' }), false);
-    assert.equal(acceptsCriterion({ ...criterion, dimensions: rows({ name: 'RoleName', operator: 'include', valueCount: 1, values: ['x'] }) }), false);
+    assert.equal(
+      acceptsCriterion({ ...criterion, dimensions: rows({ name: 'RoleName', operator: 'include', valueCount: 1, values: ['x'] }) }),
+      false
+    );
     assert.equal(accepts({ sources, rules: rows(ruleOne, { ...rule, muteActionsDurationSeconds: 0 }) }), false);
     assert.equal(accepts({ sources, rules: rows(ruleOne, { ...inventoryOnly, resolution: 'automatic' }) }), false);
   });
@@ -1320,10 +1421,23 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
       ruleIds: rows(),
       reviews: [],
       sentinel: 'unverified',
-      billedSpend: { basis: 'billed', provenance: 'billing-backed', window, currencyCode: 'AUD', amountMinor: 1500, minorUnitScale: 2, coverageDays: 29 },
+      billedSpend: {
+        basis: 'billed',
+        provenance: 'billing-backed',
+        window,
+        currencyCode: 'AUD',
+        amountMinor: 1500,
+        minorUnitScale: 2,
+        coverageDays: 29,
+      },
     };
     const workspaceArchitecture = {
-      coverage: { applicationInsights: 'complete', diagnosticSettings: 'partial', machineAssociations: 'not-collected', heartbeat: 'permission-denied' },
+      coverage: {
+        applicationInsights: 'complete',
+        diagnosticSettings: 'partial',
+        machineAssociations: 'not-collected',
+        heartbeat: 'permission-denied',
+      },
       unresolvedRouteCount: 1,
       workspaces: rows(workspace),
       actions: rows(),
@@ -1337,10 +1451,16 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     assert.equal(accepts({ workspaceArchitecture: architectureWith({ ruleIds: rows('rule-one') }) }), false);
     assert.equal(accepts({ workspaceArchitecture: architectureWith({ sentinel: 'confirmed' }) }), false);
     assert.equal(accepts({ workspaceArchitecture: architectureWith({ billedSpend: { ...workspace.billedSpend, provenance: 'estimated' } }) }), false);
-    assert.equal(isMonitoringReportEvidence({
-      ...withReport({ ...mapReport, workspaceArchitecture }),
-      externalTopologyScopes: [{ nodeId: 'law-shared', scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } }],
-    }, binding), false);
+    assert.equal(
+      isMonitoringReportEvidence(
+        {
+          ...withReport({ ...mapReport, workspaceArchitecture }),
+          externalTopologyScopes: [{ nodeId: 'law-shared', scope: { ...scope, providerScopeId: '22222222-2222-4222-8222-222222222222' } }],
+        },
+        binding
+      ),
+      false
+    );
   });
 
   test(`${format} validates scan alert states and binds the list to the activity observation`, () => {
