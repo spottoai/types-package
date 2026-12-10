@@ -46,6 +46,7 @@ import {
   MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS,
   MONITORING_REPORT_GOLDEN_SIGNALS,
   MONITORING_REPORT_GOLDEN_SIGNAL_STATES,
+  MONITORING_REPORT_GOLDEN_SIGNAL_UNKNOWN_REASONS,
   MONITORING_REPORT_LOG_AGGREGATIONS,
   MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS,
   MONITORING_REPORT_LIMITS,
@@ -406,7 +407,7 @@ function isAction(value: unknown): value is MonitoringReportAction {
     hasShape(
       value,
       ['id', 'target', 'kind', 'priority', 'title', 'reason', 'verification', 'evidence'],
-      ['suggestedOwner', 'findingId', 'reasonCode', 'previousIds']
+      ['suggestedOwner', 'findingId', 'reasonCode', 'previousIds', 'recommendedConditionId']
     ) &&
     isId(value.id) &&
     isTarget(value.target) &&
@@ -417,6 +418,8 @@ function isAction(value: unknown): value is MonitoringReportAction {
     isExplanation(value.verification) &&
     isOptional(value.suggestedOwner, isLabel) &&
     isOptional(value.findingId, isId) &&
+    (value.recommendedConditionId === undefined ||
+      (value.kind === 'add-monitoring' && value.priority === 5 && value.target.kind === 'resource' && isId(value.recommendedConditionId))) &&
     (value.previousIds === undefined ||
       (isList(value.previousIds, LIMITS.previousActionIds, isId, 1) &&
         !value.previousIds.includes(value.id) &&
@@ -1767,9 +1770,11 @@ function isResourceCoverageRow(value: unknown): value is MonitoringReportResourc
       value.signals,
       MONITORING_REPORT_GOLDEN_SIGNALS.length,
       (signal): signal is MonitoringReportResourceCoverageRow['signals'][number] =>
-        hasShape(signal, ['signal', 'state'], ['recommendedConditionId']) &&
+        hasShape(signal, ['signal', 'state'], ['recommendedConditionId', 'unknownReason']) &&
         isOneOf(signal.signal, MONITORING_REPORT_GOLDEN_SIGNALS) &&
         isOneOf(signal.state, MONITORING_REPORT_GOLDEN_SIGNAL_STATES) &&
+        (signal.unknownReason === undefined ||
+          (signal.state === 'unknown' && isOneOf(signal.unknownReason, MONITORING_REPORT_GOLDEN_SIGNAL_UNKNOWN_REASONS))) &&
         (signal.recommendedConditionId === undefined || (signal.state === 'missing' && isId(signal.recommendedConditionId)))
     ) &&
     value.signals.length === (value.state === 'excluded' ? 0 : MONITORING_REPORT_GOLDEN_SIGNALS.length) &&

@@ -6,8 +6,13 @@ export interface MonitoringPolicyTag {
 }
 
 export type MonitoringPolicyTier = '24x7' | '8x5' | 'non-monitored';
-export type MonitoringPolicyTierTag = MonitoringPolicyTag & { values: Readonly<Record<string, MonitoringPolicyTier>> };
-export type MonitoringPolicyCriticalityTag = MonitoringPolicyTag & { values: Readonly<Record<string, 'critical' | 'non-critical'>> };
+type MonitoringPolicyClassifiedTag<Classification extends string> = MonitoringPolicyTag & {
+  values: Readonly<Record<string, Classification>>;
+  /** Use the same tag on the resource group when the resource has no value for the key. */
+  inheritResourceGroup?: true;
+};
+export type MonitoringPolicyTierTag = MonitoringPolicyClassifiedTag<MonitoringPolicyTier>;
+export type MonitoringPolicyCriticalityTag = MonitoringPolicyClassifiedTag<'critical' | 'non-critical'>;
 
 export interface MonitoringEnvironmentWeights {
   production: number;
@@ -38,7 +43,14 @@ export const isMonitoringScanPolicyRevision = (value: unknown): value is string 
 const isTag = (value: Record<string, unknown>) => (value.source === 'azure' || value.source === 'spotto') && isBoundedPlainText(value.key, 256);
 
 function isTagMapping(value: unknown, allowed: readonly string[]): boolean {
-  if (!isPlainRecord(value) || !hasExactlyKeys(value, ['source', 'key', 'values']) || !isTag(value) || !isPlainRecord(value.values)) return false;
+  if (
+    !isPlainRecord(value) ||
+    !hasExactlyKeys(value, ['source', 'key', 'values'], ['inheritResourceGroup']) ||
+    !isTag(value) ||
+    !isPlainRecord(value.values) ||
+    (value.inheritResourceGroup !== undefined && value.inheritResourceGroup !== true)
+  )
+    return false;
   const mappings = Object.entries(value.values);
   return (
     mappings.length > 0 &&

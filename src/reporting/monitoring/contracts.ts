@@ -61,6 +61,7 @@ export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
   'smart-detectors',
   'action-groups',
   'processing-rules',
+  'availability-tests',
   'telemetry',
   /** Resource and subscription diagnostic settings. */
   'diagnostic-settings',
@@ -358,6 +359,8 @@ export interface MonitoringReportAction {
   suggestedOwner?: string;
   verification: string;
   findingId?: string;
+  /** The reviewed alert definition for a resource-specific golden-signal improvement. */
+  recommendedConditionId?: string;
   evidence: MonitoringReportEvidenceRef[];
 }
 
@@ -1047,6 +1050,13 @@ export type MonitoringReportResourceCoverageState = (typeof MONITORING_REPORT_RE
 export type MonitoringReportResourceCoverageReason = (typeof MONITORING_REPORT_RESOURCE_COVERAGE_REASONS)[number];
 export type MonitoringReportResourceCoverageUnavailableReason = (typeof MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS)[number];
 export type MonitoringReportGoldenSignalState = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_STATES)[number];
+export const MONITORING_REPORT_GOLDEN_SIGNAL_UNKNOWN_REASONS = [
+  'applicability-unreviewed',
+  'configuration-unverified',
+  'rule-signal-unclassified',
+  'monitoring-tier-unverified',
+] as const;
+export type MonitoringReportGoldenSignalUnknownReason = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_UNKNOWN_REASONS)[number];
 export type MonitoringReportResourceTier = (typeof MONITORING_REPORT_RESOURCE_TIERS)[number];
 export type MonitoringReportResourceCriticality = 'critical' | 'non-critical' | 'unknown';
 
@@ -1076,6 +1086,8 @@ export interface MonitoringReportResourceCoverageRow {
   signals: {
     signal: MonitoringReportGoldenSignal;
     state: MonitoringReportGoldenSignalState;
+    /** Evidence needed to distinguish an unknown signal from an expected alert gap. */
+    unknownReason?: MonitoringReportGoldenSignalUnknownReason;
     /** A reviewed catalogue condition with a deployable intent for this gap. */
     recommendedConditionId?: string;
   }[];
@@ -1117,6 +1129,7 @@ export const MONITORING_REPORT_PRIORITY_PROOF_SOURCES = {
   'metric-rule-enabled': METRIC_PROOF_SOURCES,
   'service-health-configured': ['activity-log-rules', 'action-groups'],
   'golden-signal-configured': METRIC_PROOF_SOURCES,
+  'availability-test-configured': [...METRIC_PROOF_SOURCES, 'availability-tests'],
   'metric-settings-aligned': ['inventory', 'metric-rules'],
 } as const satisfies Record<string, readonly MonitoringReportSource[]>;
 

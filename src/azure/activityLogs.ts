@@ -52,6 +52,8 @@ export interface PortalActivityLogSource {
 export type AzureConfigurationPropertyValue = string | number | boolean | null;
 
 export interface AzureConfigurationChange {
+  /** The collector checked the complete matching window for competing records. */
+  association?: 'unique-complete-window';
   source: 'azure-resource-graph';
   observedAt: string;
   changeType: 'create' | 'update' | 'delete';
