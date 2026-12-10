@@ -50,6 +50,7 @@ import {
   MONITORING_REPORT_MACHINE_AGENTS,
   MONITORING_REPORT_RULE_FAMILIES,
   MONITORING_REPORT_RESOURCE_STATES,
+  MONITORING_REPORT_RESOURCE_TIERS,
   MONITORING_REPORT_SCHEMA_VERSION,
   MONITORING_REPORT_PATH_STATES,
   MONITORING_REPORT_PROCESSING_WEEKDAYS,
@@ -1729,15 +1730,24 @@ function isResourceCoverageEnvironment(value: unknown): value is MonitoringRepor
 
 function isResourceCoverageRow(value: unknown): value is MonitoringReportResourceCoverageRow {
   return (
-    hasShape(value, ['target', 'resourceType', 'environment', 'state', 'signals'], ['exclusionReason', 'availabilityActionId']) &&
+    hasShape(
+      value,
+      ['target', 'resourceType', 'environment', 'state', 'signals'],
+      ['exclusionReason', 'availabilityActionId', 'monitoringTier', 'customAlert']
+    ) &&
     isTarget(value.target) &&
     value.target.kind === 'resource' &&
     isLabel(value.resourceType) &&
     isFindingEnvironment(value.environment) &&
     isOneOf(value.state, MONITORING_REPORT_RESOURCE_STATES) &&
     (value.state === 'excluded'
-      ? isOneOf(value.exclusionReason, ['resource-type', 'monitor-disable'])
+      ? isOneOf(value.exclusionReason, ['resource-type', 'monitor-disable', 'monitoring-tier'])
       : value.exclusionReason === undefined) &&
+    (value.monitoringTier === undefined || isOneOf(value.monitoringTier, MONITORING_REPORT_RESOURCE_TIERS)) &&
+    (value.exclusionReason !== 'monitoring-tier' || value.monitoringTier === 'non-monitored') &&
+    (value.monitoringTier !== 'non-monitored' || value.state === 'excluded') &&
+    (value.customAlert === undefined ||
+      (value.customAlert === true && isOneOf(value.state, ['confirmed-route', 'unconfirmed-route']))) &&
     (value.availabilityActionId === undefined ||
       (value.state === 'confirmed-route' &&
         value.resourceType === 'microsoft.insights/webtests' &&
@@ -1751,6 +1761,7 @@ function isResourceCoverageRow(value: unknown): value is MonitoringReportResourc
         isOneOf(signal.signal, MONITORING_REPORT_GOLDEN_SIGNALS) &&
         isOneOf(signal.state, MONITORING_REPORT_GOLDEN_SIGNAL_STATES)
     ) &&
+    value.signals.length === (value.state === 'excluded' ? 0 : MONITORING_REPORT_GOLDEN_SIGNALS.length) &&
     isUnique(value.signals, signal => signal.signal)
   );
 }
@@ -1768,8 +1779,9 @@ function isGoldenSignalCounts(value: unknown): value is MonitoringReportGoldenSi
 
 function isResourceCoverage(value: unknown): value is MonitoringReportResourceCoverage {
   if (
-    !hasShape(value, ['version', 'counts', 'byEnvironment', 'resources', 'signals']) ||
+    !hasShape(value, ['version', 'counts', 'byEnvironment', 'resources', 'signals'], ['policyRevision']) ||
     value.version !== 'azure-resource-coverage-v1' ||
+    !isOptional(value.policyRevision, (revision): revision is string => isBoundedPlainText(revision, 160)) ||
     !isResourceCoverageCounts(value.counts) ||
     !isList(value.byEnvironment, RESOURCE_COVERAGE_ENVIRONMENTS.length, isResourceCoverageEnvironment) ||
     !isUnique(value.byEnvironment, row => row.environment) ||
@@ -1784,6 +1796,7 @@ function isResourceCoverage(value: unknown): value is MonitoringReportResourceCo
   return (
     Number.isSafeInteger(total) &&
     resources.totalCount === total &&
+    (value.policyRevision !== undefined || resources.rows.every(row => row.monitoringTier === undefined && row.customAlert === undefined)) &&
     RESOURCE_COVERAGE_COUNTS.every(key => byEnvironment.reduce((sum, row) => sum + row.counts[key], 0) === counts[key]) &&
     signals.every(signal => signal.configured + signal.missing + signal.unknown + signal.notApplicable === total - counts.excluded)
   );
@@ -2021,7 +2034,7 @@ function isScopeData(
       row => (row.inventoryCount === undefined || hasObservation('inventory')) && (row.definitions === undefined || hasObservation(row.family))
     ) &&
     isUnique(findings.rows, row => row.id) &&
-    isUnique(actions.rows, row => row.id) &&
+    isUnique(actions.rows.flatMap(row => [row.id, ...(row.previousIds ?? [])]), id => id) &&
     isUnique(costs.rows, row => row.id) &&
     (topology === undefined ||
       topology.nodes.rows.every(

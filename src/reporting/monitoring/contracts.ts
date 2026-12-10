@@ -1026,9 +1026,19 @@ export interface MonitoringReportCoverageSummary {
 export const MONITORING_REPORT_GOLDEN_SIGNALS = ['latency', 'traffic', 'errors', 'saturation'] as const;
 export const MONITORING_REPORT_RESOURCE_STATES = ['confirmed-route', 'unconfirmed-route', 'no-alert', 'unknown', 'excluded'] as const;
 export const MONITORING_REPORT_GOLDEN_SIGNAL_STATES = ['configured', 'missing', 'unknown', 'not-applicable'] as const;
+export const MONITORING_REPORT_RESOURCE_TIERS = [
+  '24x7',
+  '8x5',
+  'non-monitored',
+  'untagged',
+  'conflicting',
+  'unmapped',
+  'metadata-unavailable',
+] as const;
 export type MonitoringReportGoldenSignal = (typeof MONITORING_REPORT_GOLDEN_SIGNALS)[number];
 export type MonitoringReportResourceCoverageState = (typeof MONITORING_REPORT_RESOURCE_STATES)[number];
 export type MonitoringReportGoldenSignalState = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_STATES)[number];
+export type MonitoringReportResourceTier = (typeof MONITORING_REPORT_RESOURCE_TIERS)[number];
 
 export interface MonitoringReportResourceCoverageCounts {
   confirmedRoute: number;
@@ -1043,7 +1053,11 @@ export interface MonitoringReportResourceCoverageRow {
   resourceType: string;
   environment: MonitoringReportFinding['environment'];
   state: MonitoringReportResourceCoverageState;
-  exclusionReason?: 'resource-type' | 'monitor-disable';
+  exclusionReason?: 'resource-type' | 'monitor-disable' | 'monitoring-tier';
+  /** Classification observed for the configured tier tag in this scan. */
+  monitoringTier?: MonitoringReportResourceTier;
+  /** An enabled alert covering this resource matched the company's configured custom-alert tag. */
+  customAlert?: true;
   /** Stable availability check ID, present when the scan verified the linked test's route. */
   availabilityActionId?: string;
   signals: { signal: MonitoringReportGoldenSignal; state: MonitoringReportGoldenSignalState }[];
@@ -1059,6 +1073,8 @@ export interface MonitoringReportGoldenSignalCounts {
 
 export interface MonitoringReportResourceCoverage {
   version: 'azure-resource-coverage-v1';
+  /** Revision of a persisted company monitoring policy bound to this scan. */
+  policyRevision?: string;
   /** Includes every eligible and excluded resource from the verified inventory. */
   counts: MonitoringReportResourceCoverageCounts;
   byEnvironment: {

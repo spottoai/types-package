@@ -53,7 +53,7 @@ export interface WorkItemDeepLink {
   context?: Record<string, unknown>;
 }
 
-export interface WorkItemSnapshot {
+interface WorkItemSnapshotFields {
   title: string;
   summary?: string;
   category?: string;
@@ -66,10 +66,17 @@ export interface WorkItemSnapshot {
   resourceId?: string;
   resourceName?: string;
   updatedAt?: string;
-  monitoringDeliveryReceipt?: MonitoringDeliveryReceipt | MonitoringDeliveryReceiptInput;
+  [key: string]: unknown;
+}
+
+export interface WorkItemSnapshot extends WorkItemSnapshotFields {
+  monitoringDeliveryReceipt?: MonitoringDeliveryReceipt;
   monitoringVerification?: MonitoringPriorityVerification;
   monitoringLastVerified?: MonitoringVerifiedPriority;
-  [key: string]: unknown;
+}
+
+export interface WorkItemSnapshotInput extends WorkItemSnapshotFields {
+  monitoringDeliveryReceipt?: MonitoringDeliveryReceiptInput;
 }
 
 export interface WorkItem {
@@ -112,7 +119,7 @@ export interface UpsertWorkItemRequest {
   title: string;
   summary?: string;
   sourceReferences?: WorkItemSourceReference[];
-  snapshot?: WorkItemSnapshot;
+  snapshot?: WorkItemSnapshotInput;
   deepLink?: WorkItemDeepLink;
   createdAt?: string;
   updatedAt?: string;

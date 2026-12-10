@@ -78,6 +78,8 @@ export function isMonitoringDeliveryReceipt(value: unknown): value is Monitoring
     isPlainRecord(value) &&
     hasExactlyKeys(value, RECEIPT_RESULT_FIELDS, OPTIONAL_RECEIPT_FIELDS) &&
     hasReceiptEvidence(value) &&
+    Array.isArray(value.channels) &&
+    new Set(value.channels).size === value.channels.length &&
     typeof value.actionGroupId === 'string' &&
     /^[a-f0-9]{64}$/.test(value.actionGroupId) &&
     isReportEntityId(value.providerScopeId) &&

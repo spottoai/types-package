@@ -8,8 +8,15 @@ export interface MonitoringPolicyTag {
 export type MonitoringPolicyTier = '24x7' | '8x5' | 'non-monitored';
 export type MonitoringPolicyTierTag = MonitoringPolicyTag & { values: Readonly<Record<string, MonitoringPolicyTier>> };
 
+export interface MonitoringEnvironmentWeights {
+  production: number;
+  nonProduction: number;
+  mixed?: number;
+  unknown?: number;
+}
+
 export interface MonitoringPolicyConfiguration {
-  environmentWeights?: { production: number; nonProduction: number };
+  environmentWeights?: MonitoringEnvironmentWeights;
   monitoringTierTag?: MonitoringPolicyTierTag;
   customAlertTag?: MonitoringPolicyTag & { value: string };
 }
@@ -21,6 +28,7 @@ export interface MonitoringPolicyResponse {
 }
 
 const isWeight = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
+export const isMonitoringImportance = (value: unknown): value is number => isWeight(value) && value > 0;
 const isTag = (value: Record<string, unknown>) =>
   (value.source === 'azure' || value.source === 'spotto') && isBoundedPlainText(value.key, 256);
 
@@ -30,10 +38,12 @@ export function isMonitoringPolicyConfiguration(value: unknown): value is Monito
   if (
     environmentWeights !== undefined &&
     (!isPlainRecord(environmentWeights) ||
-      !hasExactlyKeys(environmentWeights, ['production', 'nonProduction']) ||
+      !hasExactlyKeys(environmentWeights, ['production', 'nonProduction'], ['mixed', 'unknown']) ||
       !isWeight(environmentWeights.production) ||
       !isWeight(environmentWeights.nonProduction) ||
-      environmentWeights.production + environmentWeights.nonProduction === 0)
+      (environmentWeights.mixed !== undefined && !isWeight(environmentWeights.mixed)) ||
+      (environmentWeights.unknown !== undefined && !isWeight(environmentWeights.unknown)) ||
+      environmentWeights.production + environmentWeights.nonProduction + (environmentWeights.mixed ?? 0) + (environmentWeights.unknown ?? 0) === 0)
   )
     return false;
   if (monitoringTierTag !== undefined) {

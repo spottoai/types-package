@@ -50,7 +50,10 @@ test('inventory coverage preserves complete totals and admits only verified web 
     environment: { value: 'production', source: 'approved-tag' },
     state: 'confirmed-route',
     availabilityActionId: 'a'.repeat(64),
-    signals: [{ signal: 'errors', state: 'configured' }],
+    signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({
+      signal,
+      state: signal === 'errors' ? 'configured' : 'not-applicable',
+    })),
   };
   const resourceCoverage = {
     version: 'azure-resource-coverage-v1',
@@ -69,11 +72,51 @@ test('inventory coverage preserves complete totals and admits only verified web 
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage })), true);
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...resourceCoverage, byEnvironment: [] } })), false);
   assert.equal(
+    cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...resourceCoverage, resources: rows({ ...row, signals: row.signals.slice(1) }) } })),
+    false
+  );
+  assert.equal(
     cjs.isMonitoringReportEvidence(
       withReport({ resourceCoverage: { ...resourceCoverage, resources: rows({ ...row, state: 'unconfirmed-route' }) } })
     ),
     false
   );
+  const excluded = {
+    target: { kind: 'resource', id: 'excluded-one', label: 'Excluded development resource' },
+    resourceType: 'microsoft.compute/virtualmachines',
+    environment: { value: 'production', source: 'approved-tag' },
+    state: 'excluded',
+    exclusionReason: 'monitoring-tier',
+    monitoringTier: 'non-monitored',
+    signals: [],
+  };
+  const policyCounts = { ...counts, excluded: 1 };
+  const policyCoverage = {
+    ...resourceCoverage,
+    policyRevision: 'revision-1',
+    counts: policyCounts,
+    byEnvironment: [{ environment: 'production', counts: policyCounts }],
+    resources: rows({ ...row, customAlert: true }, excluded),
+  };
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: policyCoverage })), true);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, policyRevision: undefined } })), false);
+  assert.equal(
+    cjs.isMonitoringReportEvidence(
+      withReport({ resourceCoverage: { ...policyCoverage, resources: rows(row, { ...excluded, signals: row.signals }) } })
+    ),
+    false
+  );
+});
+
+test('monitoring actions cannot share a current or previous identity', () => {
+  const action = fixture.report.actions.rows[0];
+  const next = { ...action, id: 'second-action', previousIds: ['legacy-action'] };
+  assert.equal(
+    cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: ['another-legacy-action'] }, next) })),
+    true
+  );
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: ['legacy-action'] }, next) })), false);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ actions: rows({ ...action, previousIds: [next.id] }, next) })), false);
 });
 
 test('both package entrypoints validate monitoring policy, recorded receipts and completed rechecks', () => {
@@ -94,10 +137,22 @@ test('both package entrypoints validate monitoring policy, recorded receipts and
   for (const contracts of [cjs, esm]) {
     assert.equal(contracts.isMonitoringPolicyResponse(policy), true);
     assert.equal(contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0 } }), false);
+    assert.equal(
+      contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0, unknown: 5 } }),
+      true
+    );
+    assert.equal(
+      contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 70, nonProduction: 30, mixed: 101 } }),
+      false
+    );
+    assert.equal(contracts.isMonitoringImportance(100), true);
+    assert.equal(contracts.isMonitoringImportance(0), false);
+    assert.equal(contracts.isMonitoringImportance('20'), false);
     assert.equal(contracts.isMonitoringDeliveryReceiptInput(input), true);
     assert.equal(contracts.isMonitoringDeliveryReceiptInput(receipt), false);
     assert.equal(contracts.isMonitoringDeliveryReceipt(receipt), true);
     assert.equal(contracts.isMonitoringDeliveryReceipt({ ...receipt, channels: ['other'] }), false);
+    assert.equal(contracts.isMonitoringDeliveryReceipt({ ...receipt, channels: ['email', 'email'] }), false);
     assert.equal(contracts.isMonitoringPriorityVerification(verification), true);
     assert.equal(contracts.isMonitoringPriorityVerification({ state: 'verified', runId: 'completed-scan' }), false);
   }
