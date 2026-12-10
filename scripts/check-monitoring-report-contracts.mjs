@@ -42,6 +42,67 @@ function publicProjection(report = fixture.report) {
   return { schemaVersion: 1, companyId, window, results: [{ state: 'available', scope, artifactGeneration, report }] };
 }
 
+test('inventory coverage preserves complete totals and admits only verified web test check identities', () => {
+  const counts = { confirmedRoute: 1, unconfirmedRoute: 0, noAlert: 0, unknown: 0, excluded: 0 };
+  const row = {
+    target: { kind: 'resource', id: 'webtest-one', label: 'Checkout availability test' },
+    resourceType: 'microsoft.insights/webtests',
+    environment: { value: 'production', source: 'approved-tag' },
+    state: 'confirmed-route',
+    availabilityActionId: 'a'.repeat(64),
+    signals: [{ signal: 'errors', state: 'configured' }],
+  };
+  const resourceCoverage = {
+    version: 'azure-resource-coverage-v1',
+    counts,
+    byEnvironment: [{ environment: 'production', counts }],
+    resources: rows(row),
+    signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map((signal) => ({
+      signal,
+      configured: Number(signal === 'errors'),
+      missing: 0,
+      unknown: 0,
+      notApplicable: Number(signal !== 'errors'),
+    })),
+  };
+  assert.equal(esm.isMonitoringReportResponse(publicProjection({ ...fixture.report, resourceCoverage })), true);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage })), true);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...resourceCoverage, byEnvironment: [] } })), false);
+  assert.equal(
+    cjs.isMonitoringReportEvidence(
+      withReport({ resourceCoverage: { ...resourceCoverage, resources: rows({ ...row, state: 'unconfirmed-route' }) } })
+    ),
+    false
+  );
+});
+
+test('both package entrypoints validate monitoring policy, recorded receipts and completed rechecks', () => {
+  const policy = {
+    companyId: 'comp-demo',
+    revision: 'default-v1',
+    configuration: { environmentWeights: { production: 70, nonProduction: 30 } },
+  };
+  const input = { channels: ['email', 'webhook'], testedAtUtc: '2026-12-09T05:00:00Z' };
+  const receipt = {
+    ...input,
+    actionGroupId: 'a'.repeat(64),
+    providerScopeId: '00000000-0000-0000-0000-000000000001',
+    recordedAtUtc: '2026-12-09T05:00:10.000Z',
+    recordedBy: 'user-on-call',
+  };
+  const verification = { state: 'verified', observedAtUtc: receipt.recordedAtUtc, runId: 'completed-scan' };
+  for (const contracts of [cjs, esm]) {
+    assert.equal(contracts.isMonitoringPolicyResponse(policy), true);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0 } }), false);
+    assert.equal(contracts.isMonitoringDeliveryReceiptInput(input), true);
+    assert.equal(contracts.isMonitoringDeliveryReceiptInput(receipt), false);
+    assert.equal(contracts.isMonitoringDeliveryReceipt(receipt), true);
+    assert.equal(contracts.isMonitoringDeliveryReceipt({ ...receipt, channels: ['other'] }), false);
+    assert.equal(contracts.isMonitoringPriorityVerification(verification), true);
+    assert.equal(contracts.isMonitoringPriorityVerification({ state: 'verified', runId: 'completed-scan' }), false);
+  }
+});
+
 const detailBinding = { ...binding, window };
 const findingDetail = {
   conditionId: 'vm-availability',

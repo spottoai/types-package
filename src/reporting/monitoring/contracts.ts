@@ -48,6 +48,8 @@ export const MONITORING_REPORT_LIMITS = {
   processingRuleRecurrences: 16,
   dataCollectionInputs: 30,
   eventChannels: 30,
+  coverageResources: 500,
+  previousActionIds: 4,
 } as const;
 
 export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
@@ -330,11 +332,20 @@ export const MONITORING_REPORT_ACTION_REASON_CODES = [
   'notification-suppressed',
   'no-action-group',
   'action-group-unreadable',
+  'availability-test-unverified',
+  'availability-rules-unverified',
+  'availability-alert-missing',
+  'availability-alert-disabled',
+  'availability-route-missing',
+  'availability-route-suppressed',
+  'availability-route-unverified',
 ] as const;
 export type MonitoringReportActionReasonCode = (typeof MONITORING_REPORT_ACTION_REASON_CODES)[number];
 
 export interface MonitoringReportAction {
   id: string;
+  /** Equivalent historical IDs for existing tracked work. */
+  previousIds?: string[];
   target: MonitoringReportTarget;
   kind: 'verify' | 'add-monitoring' | 'fix-routing' | 'review-alert' | 'tune-alert' | 'remove-alert' | 'optimize-cost';
   /** One is the highest priority. */
@@ -1012,6 +1023,54 @@ export interface MonitoringReportCoverageSummary {
   unverified: number;
 }
 
+export const MONITORING_REPORT_GOLDEN_SIGNALS = ['latency', 'traffic', 'errors', 'saturation'] as const;
+export const MONITORING_REPORT_RESOURCE_STATES = ['confirmed-route', 'unconfirmed-route', 'no-alert', 'unknown', 'excluded'] as const;
+export const MONITORING_REPORT_GOLDEN_SIGNAL_STATES = ['configured', 'missing', 'unknown', 'not-applicable'] as const;
+export type MonitoringReportGoldenSignal = (typeof MONITORING_REPORT_GOLDEN_SIGNALS)[number];
+export type MonitoringReportResourceCoverageState = (typeof MONITORING_REPORT_RESOURCE_STATES)[number];
+export type MonitoringReportGoldenSignalState = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_STATES)[number];
+
+export interface MonitoringReportResourceCoverageCounts {
+  confirmedRoute: number;
+  unconfirmedRoute: number;
+  noAlert: number;
+  unknown: number;
+  excluded: number;
+}
+
+export interface MonitoringReportResourceCoverageRow {
+  target: MonitoringReportTarget;
+  resourceType: string;
+  environment: MonitoringReportFinding['environment'];
+  state: MonitoringReportResourceCoverageState;
+  exclusionReason?: 'resource-type' | 'monitor-disable';
+  /** Stable availability check ID, present when the scan verified the linked test's route. */
+  availabilityActionId?: string;
+  signals: { signal: MonitoringReportGoldenSignal; state: MonitoringReportGoldenSignalState }[];
+}
+
+export interface MonitoringReportGoldenSignalCounts {
+  signal: MonitoringReportGoldenSignal;
+  configured: number;
+  missing: number;
+  unknown: number;
+  notApplicable: number;
+}
+
+export interface MonitoringReportResourceCoverage {
+  version: 'azure-resource-coverage-v1';
+  /** Includes every eligible and excluded resource from the verified inventory. */
+  counts: MonitoringReportResourceCoverageCounts;
+  byEnvironment: {
+    environment: MonitoringReportFinding['environment']['value'];
+    counts: MonitoringReportResourceCoverageCounts;
+  }[];
+  /** Bounded drill-down. Counts include resources omitted from this list. */
+  resources: ReportBoundedRows<MonitoringReportResourceCoverageRow>;
+  /** Applicable signals are evaluated on eligible resources. */
+  signals: MonitoringReportGoldenSignalCounts[];
+}
+
 /** Comparable evidence from a previous completed report for the same subscription. */
 export interface MonitoringReportPreviousScan {
   artifactGeneration: ArtifactGeneration;
@@ -1031,6 +1090,7 @@ export interface MonitoringReportScopeData {
   costs: ReportBoundedRows<MonitoringReportCost>;
   coverageSummary?: MonitoringReportCoverageSummary;
   responseReadiness?: MonitoringReportResponseReadiness;
+  resourceCoverage?: MonitoringReportResourceCoverage;
   posture?: MonitoringReportPosture;
   previousScan?: MonitoringReportPreviousScan;
   /** Optional: the baseline conditions assessed in this report. */

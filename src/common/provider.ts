@@ -46,6 +46,8 @@ export interface ProviderScopeDisplayMetadata extends ProviderScopeContext {
   groupName?: string;
   icon?: string;
   environmentType?: EnvironmentType;
+  /** Relative share of this scope within its monitoring environment. */
+  monitoringImportance?: number;
 }
 
 /** Provider-aware scope data returned to shared selectors and account displays. */
@@ -90,6 +92,7 @@ export interface ProviderScopeDisplayMetadataUpdateRequest extends ProviderScope
   groupName?: string | null;
   icon?: string | null;
   environmentType?: EnvironmentType | null;
+  monitoringImportance?: number | null;
 }
 
 /** Shared indexed-scope fields. Prefer ProviderScopeRecord for concrete records. */

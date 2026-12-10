@@ -51,6 +51,7 @@ export interface CompanySubscription extends SubscriptionInfoBase {
   companyId: string;
   /** Azure Subscription ID */
   id: string;
+  monitoringImportance?: number;
 }
 
 /** Public company-subscription response with authoritative readiness. */
@@ -75,6 +76,7 @@ export interface SubscriptionScope extends ProviderScopeContext {
   groupName?: string;
   icon?: string;
   subscriptionType?: SubscriptionType;
+  monitoringImportance?: number;
   /** Company-configured discount on native (non-Marketplace) charges; see SubscriptionInfoBase. */
   nativeDiscountPercent?: SubscriptionInfoBase['nativeDiscountPercent'];
   status?: string;

@@ -77,6 +77,8 @@ export * from './reporting/monitoring/contracts';
 export * from './reporting/monitoring/detailContracts';
 export * from './reporting/monitoring/validation';
 export * from './reporting/monitoring/posture';
+export * from './reporting/monitoring/policy';
+export * from './reporting/monitoring/workflow';
 export * from './reporting/monitoring/externalNodes';
 export * from './common/utilizationStories';
 export * from './common/utilizationStoriesValidation';

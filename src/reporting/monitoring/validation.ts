@@ -42,11 +42,14 @@ import {
   MONITORING_REPORT_COST_COMPONENTS,
   MONITORING_REPORT_EFFECTIVE_ROUTING_GAP_REASONS,
   MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS,
+  MONITORING_REPORT_GOLDEN_SIGNALS,
+  MONITORING_REPORT_GOLDEN_SIGNAL_STATES,
   MONITORING_REPORT_LOG_AGGREGATIONS,
   MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS,
   MONITORING_REPORT_LIMITS,
   MONITORING_REPORT_MACHINE_AGENTS,
   MONITORING_REPORT_RULE_FAMILIES,
+  MONITORING_REPORT_RESOURCE_STATES,
   MONITORING_REPORT_SCHEMA_VERSION,
   MONITORING_REPORT_PATH_STATES,
   MONITORING_REPORT_PROCESSING_WEEKDAYS,
@@ -75,6 +78,10 @@ import {
   type MonitoringReportEvidence,
   type MonitoringReportEffectiveRouting,
   type MonitoringReportFinding,
+  type MonitoringReportGoldenSignalCounts,
+  type MonitoringReportResourceCoverage,
+  type MonitoringReportResourceCoverageCounts,
+  type MonitoringReportResourceCoverageRow,
   type MonitoringReportMetricCriterion,
   type MonitoringReportMetricDimension,
   type MonitoringLiveOpenAlertsResponse,
@@ -393,7 +400,7 @@ function isAction(value: unknown): value is MonitoringReportAction {
     hasShape(
       value,
       ['id', 'target', 'kind', 'priority', 'title', 'reason', 'verification', 'evidence'],
-      ['suggestedOwner', 'findingId', 'reasonCode']
+      ['suggestedOwner', 'findingId', 'reasonCode', 'previousIds']
     ) &&
     isId(value.id) &&
     isTarget(value.target) &&
@@ -404,6 +411,10 @@ function isAction(value: unknown): value is MonitoringReportAction {
     isExplanation(value.verification) &&
     isOptional(value.suggestedOwner, isLabel) &&
     isOptional(value.findingId, isId) &&
+    (value.previousIds === undefined ||
+      (isList(value.previousIds, LIMITS.previousActionIds, isId, 1) &&
+        !value.previousIds.includes(value.id) &&
+        isUnique(value.previousIds, id => id))) &&
     isEvidence(value.evidence, value.kind === 'verify' && value.reasonCode === undefined ? 0 : 1) &&
     (value.reasonCode === undefined || isOneOf(value.reasonCode, MONITORING_REPORT_ACTION_REASON_CODES)) &&
     ((value.reasonCode !== 'workspace-cap-reached' && value.reasonCode !== 'workspace-cap-recurrence') ||
@@ -1701,6 +1712,83 @@ function isCoverageSummary(value: unknown): value is NonNullable<MonitoringRepor
   );
 }
 
+const RESOURCE_COVERAGE_COUNTS = ['confirmedRoute', 'unconfirmedRoute', 'noAlert', 'unknown', 'excluded'] as const;
+const RESOURCE_COVERAGE_ENVIRONMENTS = ['production', 'non-production', 'mixed', 'unknown'] as const;
+
+function isResourceCoverageCounts(value: unknown): value is MonitoringReportResourceCoverageCounts {
+  return hasShape(value, RESOURCE_COVERAGE_COUNTS) && RESOURCE_COVERAGE_COUNTS.every(key => isCount(value[key]));
+}
+
+function isResourceCoverageEnvironment(value: unknown): value is MonitoringReportResourceCoverage['byEnvironment'][number] {
+  return (
+    hasShape(value, ['environment', 'counts']) &&
+    isOneOf(value.environment, RESOURCE_COVERAGE_ENVIRONMENTS) &&
+    isResourceCoverageCounts(value.counts)
+  );
+}
+
+function isResourceCoverageRow(value: unknown): value is MonitoringReportResourceCoverageRow {
+  return (
+    hasShape(value, ['target', 'resourceType', 'environment', 'state', 'signals'], ['exclusionReason', 'availabilityActionId']) &&
+    isTarget(value.target) &&
+    value.target.kind === 'resource' &&
+    isLabel(value.resourceType) &&
+    isFindingEnvironment(value.environment) &&
+    isOneOf(value.state, MONITORING_REPORT_RESOURCE_STATES) &&
+    (value.state === 'excluded'
+      ? isOneOf(value.exclusionReason, ['resource-type', 'monitor-disable'])
+      : value.exclusionReason === undefined) &&
+    (value.availabilityActionId === undefined ||
+      (value.state === 'confirmed-route' &&
+        value.resourceType === 'microsoft.insights/webtests' &&
+        typeof value.availabilityActionId === 'string' &&
+        /^[a-f0-9]{64}$/.test(value.availabilityActionId))) &&
+    isList(
+      value.signals,
+      MONITORING_REPORT_GOLDEN_SIGNALS.length,
+      (signal): signal is MonitoringReportResourceCoverageRow['signals'][number] =>
+        hasShape(signal, ['signal', 'state']) &&
+        isOneOf(signal.signal, MONITORING_REPORT_GOLDEN_SIGNALS) &&
+        isOneOf(signal.state, MONITORING_REPORT_GOLDEN_SIGNAL_STATES)
+    ) &&
+    isUnique(value.signals, signal => signal.signal)
+  );
+}
+
+function isGoldenSignalCounts(value: unknown): value is MonitoringReportGoldenSignalCounts {
+  return (
+    hasShape(value, ['signal', 'configured', 'missing', 'unknown', 'notApplicable']) &&
+    isOneOf(value.signal, MONITORING_REPORT_GOLDEN_SIGNALS) &&
+    isCount(value.configured) &&
+    isCount(value.missing) &&
+    isCount(value.unknown) &&
+    isCount(value.notApplicable)
+  );
+}
+
+function isResourceCoverage(value: unknown): value is MonitoringReportResourceCoverage {
+  if (
+    !hasShape(value, ['version', 'counts', 'byEnvironment', 'resources', 'signals']) ||
+    value.version !== 'azure-resource-coverage-v1' ||
+    !isResourceCoverageCounts(value.counts) ||
+    !isList(value.byEnvironment, RESOURCE_COVERAGE_ENVIRONMENTS.length, isResourceCoverageEnvironment) ||
+    !isUnique(value.byEnvironment, row => row.environment) ||
+    !isRows(value.resources, LIMITS.coverageResources, isResourceCoverageRow) ||
+    !isUnique(value.resources.rows, row => row.target.id) ||
+    !isList(value.signals, MONITORING_REPORT_GOLDEN_SIGNALS.length, isGoldenSignalCounts, MONITORING_REPORT_GOLDEN_SIGNALS.length) ||
+    !isUnique(value.signals, signal => signal.signal)
+  )
+    return false;
+  const { counts, byEnvironment, resources, signals } = value;
+  const total = RESOURCE_COVERAGE_COUNTS.reduce((sum, key) => sum + counts[key], 0);
+  return (
+    Number.isSafeInteger(total) &&
+    resources.totalCount === total &&
+    RESOURCE_COVERAGE_COUNTS.every(key => byEnvironment.reduce((sum, row) => sum + row.counts[key], 0) === counts[key]) &&
+    signals.every(signal => signal.configured + signal.missing + signal.unknown + signal.notApplicable === total - counts.excluded)
+  );
+}
+
 function isPreviousScan(
   value: unknown,
   current: MonitoringReportEvidenceBinding['artifactGeneration'],
@@ -1803,6 +1891,7 @@ function isScopeData(
         'previousScan',
         'responseReadiness',
         'posture',
+        'resourceCoverage',
       ]
     ) ||
     !isId(value.baselineVersion)
@@ -1830,6 +1919,7 @@ function isScopeData(
     (openAlerts !== undefined && !isOpenAlerts(openAlerts, window)) ||
     (topology !== undefined && !isTopology(topology, generatedAt)) ||
     (workspaceArchitecture !== undefined && !isWorkspaceArchitecture(workspaceArchitecture)) ||
+    (value.resourceCoverage !== undefined && (aws || !isResourceCoverage(value.resourceCoverage))) ||
     (processingRules !== undefined && !isProcessingRuleDetails(processingRules, generatedAt))
   )
     return false;

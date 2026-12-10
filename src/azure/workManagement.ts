@@ -3,6 +3,7 @@ import type { AutotaskShareOverrides } from '../integrations/autotask';
 import type { AzureDevOpsShareOverrides } from '../integrations/azureDevOps';
 import type { GitHubShareOverrides } from '../integrations/github';
 import type { HaloRoutingOverrides } from '../integrations/halo';
+import type { MonitoringDeliveryReceipt, MonitoringDeliveryReceiptInput, MonitoringPriorityVerification, MonitoringVerifiedPriority } from '../reporting/monitoring/workflow';
 
 export const WORK_ITEM_LANES = ['prioritized', 'todo', 'in-progress', 'completed'] as const;
 export const DEFAULT_WORK_BOARD_ID = 'kanban';
@@ -65,6 +66,9 @@ export interface WorkItemSnapshot {
   resourceId?: string;
   resourceName?: string;
   updatedAt?: string;
+  monitoringDeliveryReceipt?: MonitoringDeliveryReceipt | MonitoringDeliveryReceiptInput;
+  monitoringVerification?: MonitoringPriorityVerification;
+  monitoringLastVerified?: MonitoringVerifiedPriority;
   [key: string]: unknown;
 }
 
