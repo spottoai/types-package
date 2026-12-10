@@ -1025,6 +1025,14 @@ export interface MonitoringReportCoverageSummary {
 export const MONITORING_REPORT_GOLDEN_SIGNALS = ['latency', 'traffic', 'errors', 'saturation'] as const;
 export const MONITORING_REPORT_RESOURCE_STATES = ['confirmed-route', 'unconfirmed-route', 'no-alert', 'unknown', 'excluded'] as const;
 export const MONITORING_REPORT_GOLDEN_SIGNAL_STATES = ['configured', 'missing', 'unknown', 'not-applicable'] as const;
+export const MONITORING_REPORT_RESOURCE_COVERAGE_REASONS = [
+  'web-test-disabled',
+  'web-test-unverified',
+  'configuration-incomplete',
+  'alert-scope-unverified',
+  'monitoring-tier-unverified',
+] as const;
+export const MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS = ['inventory-unavailable', 'monitoring-policy-unavailable'] as const;
 export const MONITORING_REPORT_RESOURCE_TIERS = [
   '24x7',
   '8x5',
@@ -1036,6 +1044,8 @@ export const MONITORING_REPORT_RESOURCE_TIERS = [
 ] as const;
 export type MonitoringReportGoldenSignal = (typeof MONITORING_REPORT_GOLDEN_SIGNALS)[number];
 export type MonitoringReportResourceCoverageState = (typeof MONITORING_REPORT_RESOURCE_STATES)[number];
+export type MonitoringReportResourceCoverageReason = (typeof MONITORING_REPORT_RESOURCE_COVERAGE_REASONS)[number];
+export type MonitoringReportResourceCoverageUnavailableReason = (typeof MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS)[number];
 export type MonitoringReportGoldenSignalState = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_STATES)[number];
 export type MonitoringReportResourceTier = (typeof MONITORING_REPORT_RESOURCE_TIERS)[number];
 export type MonitoringReportResourceCriticality = 'critical' | 'non-critical' | 'unknown';
@@ -1054,6 +1064,8 @@ export interface MonitoringReportResourceCoverageRow {
   environment: MonitoringReportFinding['environment'];
   state: MonitoringReportResourceCoverageState;
   exclusionReason?: 'resource-type' | 'monitor-disable' | 'monitoring-tier';
+  /** Observed reason for a gap or unavailable assessment. */
+  coverageReason?: MonitoringReportResourceCoverageReason;
   /** Classification observed for the configured tier tag in this scan. */
   monitoringTier?: MonitoringReportResourceTier;
   criticality?: MonitoringReportResourceCriticality;
@@ -1081,6 +1093,8 @@ export interface MonitoringReportResourceCoverage {
   version: 'azure-resource-coverage-v1';
   /** Revision of a persisted company monitoring policy bound to this scan. */
   policyRevision?: string;
+  /** Changes only when a setting applied by the scan changes. */
+  scanPolicyRevision?: string;
   /** Includes every eligible and excluded resource from the verified inventory. */
   counts: MonitoringReportResourceCoverageCounts;
   byEnvironment: {
@@ -1097,9 +1111,20 @@ export interface MonitoringReportResourceCoverage {
   signals: MonitoringReportGoldenSignalCounts[];
 }
 
+const METRIC_PROOF_SOURCES = ['inventory', 'metric-rules', 'action-groups', 'processing-rules'] as const;
+export const MONITORING_REPORT_PRIORITY_PROOF_SOURCES = {
+  'metric-route-configured': METRIC_PROOF_SOURCES,
+  'metric-rule-enabled': METRIC_PROOF_SOURCES,
+  'service-health-configured': ['activity-log-rules', 'action-groups'],
+  'golden-signal-configured': METRIC_PROOF_SOURCES,
+  'metric-settings-aligned': ['inventory', 'metric-rules'],
+} as const satisfies Record<string, readonly MonitoringReportSource[]>;
+
 export interface MonitoringReportPriorityProof {
   actionId: string;
-  kind: 'metric-route-configured' | 'metric-rule-enabled' | 'service-health-configured' | 'golden-signal-configured';
+  /** Unambiguous historical identities for the same finding, if established by the scan. */
+  previousIds?: string[];
+  kind: keyof typeof MONITORING_REPORT_PRIORITY_PROOF_SOURCES;
   /** Complete scan observations that establish the specific outcome. */
   sources: MonitoringReportSource[];
 }
@@ -1126,6 +1151,8 @@ export interface MonitoringReportScopeData {
   coverageSummary?: MonitoringReportCoverageSummary;
   responseReadiness?: MonitoringReportResponseReadiness;
   resourceCoverage?: MonitoringReportResourceCoverage;
+  /** The known blocker when this scan could not produce inventory coverage. */
+  resourceCoverageUnavailableReason?: MonitoringReportResourceCoverageUnavailableReason;
   posture?: MonitoringReportPosture;
   previousScan?: MonitoringReportPreviousScan;
   /** Optional: the baseline conditions assessed in this report. */

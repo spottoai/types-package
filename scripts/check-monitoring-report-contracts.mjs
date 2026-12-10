@@ -96,6 +96,7 @@ test('inventory coverage preserves complete totals and admits only verified web 
   const policyCoverage = {
     ...resourceCoverage,
     policyRevision: 'revision-1',
+    scanPolicyRevision: 'scan-revision-1',
     counts: policyCounts,
     byEnvironment: [{ environment: 'production', counts: policyCounts }],
     byTier: [
@@ -112,6 +113,10 @@ test('inventory coverage preserves complete totals and admits only verified web 
     false
   );
   assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, byCriticality: [] } })), false);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...policyCoverage, scanPolicyRevision: '' } })), false);
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage, resourceCoverageUnavailableReason: 'inventory-unavailable' })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverageUnavailableReason: 'inventory-unavailable' })), true);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverageUnavailableReason: 'other' })), false);
   assert.equal(
     cjs.isMonitoringReportEvidence(
       withReport({ resourceCoverage: { ...policyCoverage, resources: rows(row, { ...excluded, signals: row.signals }) } })
@@ -120,12 +125,21 @@ test('inventory coverage preserves complete totals and admits only verified web 
   );
 });
 
-test('priority proofs carry stable action IDs and distinct configuration sources', () => {
-  const row = { actionId: 'b'.repeat(64), kind: 'metric-route-configured', sources: ['metric-rules', 'action-groups'] };
+test('priority proofs require unique action identities and complete comparable source observations', () => {
+  const historicalId = 'c'.repeat(64);
+  const row = { actionId: 'b'.repeat(64), previousIds: [historicalId], kind: 'metric-settings-aligned', sources: ['inventory', 'metric-rules'] };
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row) })), true);
   assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row, row) })), false);
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ priorityProofs: rows({ ...row, sources: ['metric-rules', 'metric-rules'] }) })), false);
   assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows({ ...row, actionId: 'human-readable-name' }) })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows({ ...row, previousIds: [row.actionId] }) })), false);
+  const active = { ...fixture.report.actions.rows[0], previousIds: [historicalId] };
+  assert.equal(cjs.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row), actions: rows(active) })), false);
+  const permissionDenied = fixture.report.sources.map(entry =>
+    entry.source === 'metric-rules' ? { ...entry, coverage: { state: 'permission-denied' } } : entry
+  );
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows(row), sources: permissionDenied })), false);
+  assert.equal(esm.isMonitoringReportEvidence(withReport({ priorityProofs: rows() })), true);
 });
 
 test('monitoring actions cannot share a current or previous identity', () => {
@@ -153,6 +167,8 @@ test('both package entrypoints validate monitoring policy, recorded receipts and
   const verification = { state: 'verified', observedAtUtc: receipt.recordedAtUtc, runId: 'completed-scan' };
   for (const contracts of [cjs, esm]) {
     assert.equal(contracts.isMonitoringPolicyResponse(policy), true);
+    assert.equal(contracts.isMonitoringPolicyResponse({ ...policy, scanPolicyRevision: 'scan-revision-1' }), true);
+    assert.equal(contracts.isMonitoringPolicyResponse({ ...policy, scanPolicyRevision: 42 }), false);
     assert.equal(contracts.isMonitoringPolicyConfiguration({ environmentWeights: { production: 0, nonProduction: 0 } }), false);
     assert.equal(
       contracts.isMonitoringPolicyConfiguration({

@@ -27,11 +27,13 @@ import {
   type MonitoringReportCallersResponse,
 } from './detailContracts';
 import { deriveMonitoringReportPosture, monitoringReportPostureBurden } from './posture';
+import { isMonitoringScanPolicyRevision } from './policy';
 import {
   AWS_MONITORING_REPORT_CONFIGURATION_SOURCES,
   AWS_MONITORING_REPORT_POSTURE_POLICY,
   AWS_MONITORING_REPORT_RULE_FAMILIES,
   MONITORING_REPORT_POSTURE_POLICY,
+  MONITORING_REPORT_PRIORITY_PROOF_SOURCES,
   MONITORING_REPORT_VERIFICATION_BLOCKERS,
   MONITORING_REPORT_ACTION_GROUP_UNREAD_REASONS,
   MONITORING_REPORT_ACTION_REASON_CODES,
@@ -49,6 +51,8 @@ import {
   MONITORING_REPORT_LIMITS,
   MONITORING_REPORT_MACHINE_AGENTS,
   MONITORING_REPORT_RULE_FAMILIES,
+  MONITORING_REPORT_RESOURCE_COVERAGE_REASONS,
+  MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS,
   MONITORING_REPORT_RESOURCE_STATES,
   MONITORING_REPORT_RESOURCE_TIERS,
   MONITORING_REPORT_SCHEMA_VERSION,
@@ -88,6 +92,7 @@ import {
   type MonitoringLiveOpenAlertsResponse,
   type MonitoringReportOpenAlert,
   type MonitoringReportOpenAlerts,
+  type MonitoringReportPriorityProof,
   type MonitoringReportProcessingRecurrence,
   type MonitoringReportProcessingRule,
   type MonitoringReportProcessingTarget,
@@ -1732,7 +1737,7 @@ function isResourceCoverageRow(value: unknown): value is MonitoringReportResourc
     hasShape(
       value,
       ['target', 'resourceType', 'environment', 'state', 'signals'],
-      ['exclusionReason', 'availabilityActionId', 'monitoringTier', 'customAlert', 'criticality']
+      ['exclusionReason', 'availabilityActionId', 'monitoringTier', 'customAlert', 'criticality', 'coverageReason']
     ) &&
     isTarget(value.target) &&
     value.target.kind === 'resource' &&
@@ -1742,6 +1747,12 @@ function isResourceCoverageRow(value: unknown): value is MonitoringReportResourc
     (value.state === 'excluded'
       ? isOneOf(value.exclusionReason, ['resource-type', 'monitor-disable', 'monitoring-tier'])
       : value.exclusionReason === undefined) &&
+    (value.coverageReason === undefined ||
+      (isOneOf(value.coverageReason, MONITORING_REPORT_RESOURCE_COVERAGE_REASONS) &&
+        (value.coverageReason === 'web-test-disabled'
+          ? value.resourceType === 'microsoft.insights/webtests' && isOneOf(value.state, ['no-alert', 'unknown'])
+          : value.state === 'unknown' &&
+            (value.coverageReason !== 'web-test-unverified' || value.resourceType === 'microsoft.insights/webtests')))) &&
     (value.monitoringTier === undefined || isOneOf(value.monitoringTier, MONITORING_REPORT_RESOURCE_TIERS)) &&
     (value.criticality === undefined || isOneOf(value.criticality, RESOURCE_CRITICALITIES)) &&
     (value.exclusionReason !== 'monitoring-tier' || value.monitoringTier === 'non-monitored') &&
@@ -1779,9 +1790,14 @@ function isGoldenSignalCounts(value: unknown): value is MonitoringReportGoldenSi
 
 function isResourceCoverage(value: unknown): value is MonitoringReportResourceCoverage {
   if (
-    !hasShape(value, ['version', 'counts', 'byEnvironment', 'resources', 'signals'], ['policyRevision', 'byTier', 'byCriticality']) ||
+    !hasShape(
+      value,
+      ['version', 'counts', 'byEnvironment', 'resources', 'signals'],
+      ['policyRevision', 'scanPolicyRevision', 'byTier', 'byCriticality']
+    ) ||
     value.version !== 'azure-resource-coverage-v1' ||
     !isOptional(value.policyRevision, (revision): revision is string => isBoundedPlainText(revision, 160)) ||
+    !isOptional(value.scanPolicyRevision, isMonitoringScanPolicyRevision) ||
     !isResourceCoverageCounts(value.counts) ||
     !isList(value.byEnvironment, RESOURCE_COVERAGE_ENVIRONMENTS.length, isResourceCoverageEnvironment) ||
     !isUnique(value.byEnvironment, row => row.environment) ||
@@ -1792,7 +1808,10 @@ function isResourceCoverage(value: unknown): value is MonitoringReportResourceCo
         (row): row is NonNullable<MonitoringReportResourceCoverage['byTier']>[number] =>
           hasShape(row, ['tier', 'counts']) && isOneOf(row.tier, MONITORING_REPORT_RESOURCE_TIERS) && isResourceCoverageCounts(row.counts)
       ) ||
-        !isUnique(value.byTier, row => row.tier))) ||
+        !isUnique(value.byTier, row => row.tier) ||
+        value.byTier.some(
+          row => row.tier === 'non-monitored' && RESOURCE_COVERAGE_COUNTS.some(key => key !== 'excluded' && row.counts[key] !== 0)
+        ))) ||
     (value.byCriticality !== undefined &&
       (!isList(
         value.byCriticality,
@@ -1821,6 +1840,27 @@ function isResourceCoverage(value: unknown): value is MonitoringReportResourceCo
         breakdown === undefined || RESOURCE_COVERAGE_COUNTS.every(key => breakdown.reduce((sum, row) => sum + row.counts[key], 0) === counts[key])
     ) &&
     signals.every(signal => signal.configured + signal.missing + signal.unknown + signal.notApplicable === total - counts.excluded)
+  );
+}
+
+const isPriorityActionId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+function isPriorityProof(value: unknown): value is MonitoringReportPriorityProof {
+  if (
+    !hasShape(value, ['actionId', 'kind', 'sources'], ['previousIds']) ||
+    !isPriorityActionId(value.actionId) ||
+    typeof value.kind !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(MONITORING_REPORT_PRIORITY_PROOF_SOURCES, value.kind) ||
+    !isList(value.sources, MONITORING_REPORT_CONFIGURATION_SOURCES.length, isConfigurationSource, 1)
+  )
+    return false;
+  const expected = MONITORING_REPORT_PRIORITY_PROOF_SOURCES[value.kind as MonitoringReportPriorityProof['kind']];
+  const sources = value.sources;
+  return (
+    expected.length === sources.length &&
+    expected.every(source => sources.includes(source)) &&
+    (value.previousIds === undefined ||
+      (isList(value.previousIds, LIMITS.previousActionIds, isPriorityActionId, 1) && !value.previousIds.includes(value.actionId)))
   );
 }
 
@@ -1927,6 +1967,7 @@ function isScopeData(
         'responseReadiness',
         'posture',
         'resourceCoverage',
+        'resourceCoverageUnavailableReason',
         'priorityProofs',
       ]
     ) ||
@@ -1941,6 +1982,8 @@ function isScopeData(
     actions,
     activity,
     costs,
+    priorityProofs,
+    resourceCoverage,
     conditions,
     rules,
     openAlerts,
@@ -1955,7 +1998,11 @@ function isScopeData(
     (openAlerts !== undefined && !isOpenAlerts(openAlerts, window)) ||
     (topology !== undefined && !isTopology(topology, generatedAt)) ||
     (workspaceArchitecture !== undefined && !isWorkspaceArchitecture(workspaceArchitecture)) ||
-    (value.resourceCoverage !== undefined && (aws || !isResourceCoverage(value.resourceCoverage))) ||
+    (resourceCoverage !== undefined && (aws || !isResourceCoverage(resourceCoverage))) ||
+    (value.resourceCoverageUnavailableReason !== undefined &&
+      (aws ||
+        resourceCoverage !== undefined ||
+        !isOneOf(value.resourceCoverageUnavailableReason, MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS))) ||
     (processingRules !== undefined && !isProcessingRuleDetails(processingRules, generatedAt))
   )
     return false;
@@ -1976,20 +2023,7 @@ function isScopeData(
     !isConditionCounts(criticalConditions) ||
     !isRows(findings, LIMITS.findings, isFinding) ||
     !isRows(actions, LIMITS.actions, isAction) ||
-    (value.priorityProofs !== undefined &&
-      (aws ||
-        !isRows(
-          value.priorityProofs,
-          LIMITS.priorityProofs,
-          (row): row is NonNullable<MonitoringReportScopeData['priorityProofs']>['rows'][number] =>
-            hasShape(row, ['actionId', 'kind', 'sources']) &&
-            typeof row.actionId === 'string' &&
-            /^[a-f0-9]{64}$/.test(row.actionId) &&
-            isOneOf(row.kind, ['metric-route-configured', 'metric-rule-enabled', 'service-health-configured', 'golden-signal-configured']) &&
-            isList(row.sources, MONITORING_REPORT_CONFIGURATION_SOURCES.length, isConfigurationSource, 1) &&
-            isUnique(row.sources, source => source)
-        ) ||
-        !isUnique(value.priorityProofs.rows, row => row.actionId))) ||
+    (priorityProofs !== undefined && (aws || !isRows(priorityProofs, LIMITS.priorityProofs, isPriorityProof))) ||
     !isRows(costs, LIMITS.costs, isCost) ||
     !isActivity(activity, window) ||
     (value.posture !== undefined && !isScopePosture(value.posture, { activity, criticalConditions }, window, provider)) ||
@@ -2054,6 +2088,8 @@ function isScopeData(
       return false;
   }
   const sourceCoverage = new Map(sources.map(row => [row.source, row.coverage]));
+  const actionIds = actions.rows.flatMap(row => [row.id, ...(row.previousIds ?? [])]);
+  const proofIds = priorityProofs?.rows.flatMap(row => [row.actionId, ...(row.previousIds ?? [])]) ?? [];
   const knownEvidenceSources = (row: { evidence: MonitoringReportEvidenceRef[] }) =>
     row.evidence.every(ref => {
       if (ref.source === 'alert-instances') return !aws;
@@ -2071,10 +2107,14 @@ function isScopeData(
       row => (row.inventoryCount === undefined || hasObservation('inventory')) && (row.definitions === undefined || hasObservation(row.family))
     ) &&
     isUnique(findings.rows, row => row.id) &&
-    isUnique(
-      actions.rows.flatMap(row => [row.id, ...(row.previousIds ?? [])]),
-      id => id
-    ) &&
+    isUnique([...actionIds, ...proofIds], id => id) &&
+    (priorityProofs?.rows.every(proof =>
+      proof.sources.every(source => {
+        const observation = source === 'alert-instances' || source === 'alarm-history' ? undefined : sourceCoverage.get(source);
+        return observation?.state === 'complete' && Date.parse(observation.observedAtUtc) <= Date.parse(generatedAt);
+      })
+    ) ??
+      true) &&
     isUnique(costs.rows, row => row.id) &&
     (topology === undefined ||
       topology.nodes.rows.every(
@@ -2107,7 +2147,7 @@ function isScopeData(
           row => row.reviews.every(({ actionId }) => workspaceActionIds.has(actionId)) && row.ruleIds.rows.every(id => logRuleIds.has(id))
         ))) &&
     isConsistentMapAndRules(rules, topology, findings.rows, activity, openAlerts, knownEvidenceSources, hasObservation) &&
-    resolvesConditions(conditions, findings.rows, rules)
+    resolvesConditions(conditions, findings.rows, rules, resourceCoverage)
   );
 }
 
@@ -2134,15 +2174,28 @@ function resolvesProcessingRules(
 function resolvesConditions(
   conditions: ReportBoundedRows<MonitoringReportCondition> | undefined,
   findings: readonly MonitoringReportFinding[],
-  rules: ReportBoundedRows<MonitoringReportRule> | undefined
+  rules: ReportBoundedRows<MonitoringReportRule> | undefined,
+  resourceCoverage: MonitoringReportResourceCoverage | undefined
 ): boolean {
+  const byId = new Map(conditions?.rows.map(condition => [condition.id, condition]));
+  const signalReferencesResolve = resourceCoverage?.resources.rows.every(row =>
+    row.signals.every(({ recommendedConditionId }) => {
+      if (!recommendedConditionId) return true;
+      const condition = byId.get(recommendedConditionId);
+      return condition
+        ? condition.appliesTo.kind === 'resource-types' &&
+            condition.appliesTo.resourceTypes.some(type => type.toLowerCase() === row.resourceType.toLowerCase()) &&
+            condition.recommended?.kind === 'metric'
+        : (conditions?.omittedCount ?? 0) > 0;
+    })
+  );
+  if (signalReferencesResolve === false) return false;
   if (!conditions || conditions.omittedCount > 0) return true;
-  const ids = new Set(conditions.rows.map(condition => condition.id));
   return (
-    findings.every(finding => ids.has(finding.conditionId)) &&
+    findings.every(finding => byId.has(finding.conditionId)) &&
     (rules?.rows ?? []).every(
       rule =>
-        rule.matchedConditionIds.every(id => ids.has(id)) && (rule.settingComparisons ?? []).every(comparison => ids.has(comparison.conditionId))
+        rule.matchedConditionIds.every(id => byId.has(id)) && (rule.settingComparisons ?? []).every(comparison => byId.has(comparison.conditionId))
     )
   );
 }

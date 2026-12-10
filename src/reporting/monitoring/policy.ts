@@ -25,12 +25,16 @@ export interface MonitoringPolicyConfiguration {
 
 export interface MonitoringPolicyResponse {
   companyId: string;
+  /** Storage revision for conditional updates. */
   revision: string;
+  /** Revision of the scan-applied tag rules, independent of display weights. */
+  scanPolicyRevision?: string;
   configuration: MonitoringPolicyConfiguration;
 }
 
 const isWeight = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 export const isMonitoringImportance = (value: unknown): value is number => isWeight(value) && value > 0;
+export const isMonitoringScanPolicyRevision = (value: unknown): value is string => isBoundedPlainText(value, 160);
 const isTag = (value: Record<string, unknown>) => (value.source === 'azure' || value.source === 'spotto') && isBoundedPlainText(value.key, 256);
 
 function isTagMapping(value: unknown, allowed: readonly string[]): boolean {
@@ -39,6 +43,7 @@ function isTagMapping(value: unknown, allowed: readonly string[]): boolean {
   return (
     mappings.length > 0 &&
     mappings.length <= 30 &&
+    new Set(mappings.map(([tag]) => tag.trim())).size === mappings.length &&
     mappings.every(([tag, classification]) => isBoundedPlainText(tag, 256) && typeof classification === 'string' && allowed.includes(classification))
   );
 }
@@ -72,9 +77,10 @@ export function isMonitoringPolicyConfiguration(value: unknown): value is Monito
 export function isMonitoringPolicyResponse(value: unknown): value is MonitoringPolicyResponse {
   return (
     isPlainRecord(value) &&
-    hasExactlyKeys(value, ['companyId', 'revision', 'configuration']) &&
+    hasExactlyKeys(value, ['companyId', 'revision', 'configuration'], ['scanPolicyRevision']) &&
     isReportEntityId(value.companyId) &&
     isBoundedPlainText(value.revision, 160) &&
+    (value.scanPolicyRevision === undefined || isMonitoringScanPolicyRevision(value.scanPolicyRevision)) &&
     isMonitoringPolicyConfiguration(value.configuration)
   );
 }
