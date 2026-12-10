@@ -45,6 +45,7 @@ export interface RecommendationAuthoringDetectorSchema {
   provider: 'azure';
   validatorVersion: string;
   limits: { maxQueryLength: number };
+  commonResourceFields?: string[];
   examples?: { title: string; description: string; query: string; recommendation?: AuthoredRecommendationGuidance }[];
 }
 
@@ -101,6 +102,7 @@ export interface RecommendationAuthoringLibraryPage {
 }
 
 export interface RecommendationAuthoringTargets {
+  sourceAccessPolicy?: 'librarySourceGrant';
   publicationScopes: RecommendationAuthoringPublicationScope[];
   previewTargets: {
     receivingCompanyId: string;
@@ -201,6 +203,8 @@ export interface RecommendationAuthoringProposalRequest extends RecommendationAu
   provider: 'azure';
   /** Up to ten earlier Describe turns, newest last. */
   conversation?: { role: 'author' | 'assistant'; content: string }[];
+  /** Authorize a finished preview before including its sanitized summary in Describe. */
+  preview?: { ruleId: string; previewId: string };
 }
 
 export interface RecommendationAuthoringProposalAccepted {
@@ -219,6 +223,8 @@ export type RecommendationAuthoringProposalResult =
       definition: RecommendationAuthoringDefinition;
       validation: RecommendationAuthoringValidation;
       assumptions: string[];
+      /** Suggested conditions to test. Proposals generated before this field was added omit it. */
+      suggestedTests?: { shouldMatch: string[]; shouldBeExcluded: string[] };
       message: string;
     }
   | { kind: 'suggestions'; message: string; options: { title: string; summary: string }[] }
@@ -246,10 +252,12 @@ export type RecommendationAuthoringProposalJob = {
 );
 
 export type RecommendationAuthoringResourceOutcome = 'matched' | 'excluded' | 'unverifiable';
+export type RecommendationAuthoringResourceTestReason = 'notFound' | 'conflict' | 'replayIncomplete';
 
 export interface RecommendationAuthoringResourceTest {
   resourceId: string;
   outcome: RecommendationAuthoringResourceOutcome;
+  reason?: RecommendationAuthoringResourceTestReason;
 }
 
 export interface RecommendationAuthoringPreviewReceipt {
@@ -261,6 +269,7 @@ export type RecommendationAuthoringIncompleteReason =
   | 'awaitingInventory'
   | 'coverageUnverified'
   | 'providerBudgetExhausted'
+  | 'busy'
   | 'throttled'
   | 'timedOut'
   | 'invalidResourceIdentity';
@@ -274,8 +283,9 @@ type VerifiedPreviewOutcome =
   | (VerifiedPreviewObservation & {
       kind: 'verifiedMatches';
       resourceIds: [string, ...string[]];
-      /** When displayTruncated is true, this count is a lower bound. */
+      /** Lower bound for a sample. Older results use displayTruncated to indicate a possible lower bound. */
       verifiedMatchCount: number;
+      coverage?: 'complete' | 'sample';
       displayTruncated: boolean;
     })
   | (VerifiedPreviewObservation & { kind: 'completeEmpty'; verifiedMatchCount: 0 });
@@ -296,6 +306,8 @@ export type RecommendationAuthoringPreviewOutcome =
   | UnverifiedPreviewOutcome;
 
 export type RecommendationAuthoringPreview = {
+  /** Time from preview admission through the terminal result. */
+  durationMs?: number;
   previewId: string;
   receivingCompanyId: string;
   subscriptionId: string;

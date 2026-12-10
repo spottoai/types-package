@@ -658,6 +658,8 @@ export interface RecommendationResource {
   id: string;
   name: string;
   type: string;
+  /** Authored matches indicate whether Spotto can open this resource from its current inventory. */
+  inInventory?: boolean;
   resourceGroup?: string;
   location?: string;
   subscriptionId?: string;
