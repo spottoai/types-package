@@ -49,6 +49,7 @@ export const MONITORING_REPORT_LIMITS = {
   dataCollectionInputs: 30,
   eventChannels: 30,
   coverageResources: 500,
+  priorityProofs: 500,
   previousActionIds: 4,
 } as const;
 
@@ -450,9 +451,7 @@ export type MonitoringReportCost =
       assumptions?: string;
     });
 
-export type MonitoringReportRuleFamily =
-  | (typeof MONITORING_REPORT_RULE_FAMILIES)[number]
-  | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
+export type MonitoringReportRuleFamily = (typeof MONITORING_REPORT_RULE_FAMILIES)[number] | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
 
 export const MONITORING_REPORT_COMPARISON_OPERATORS = ['gt', 'ge', 'lt', 'le', 'eq', 'ne', 'gt-or-lt'] as const;
 
@@ -1039,6 +1038,7 @@ export type MonitoringReportGoldenSignal = (typeof MONITORING_REPORT_GOLDEN_SIGN
 export type MonitoringReportResourceCoverageState = (typeof MONITORING_REPORT_RESOURCE_STATES)[number];
 export type MonitoringReportGoldenSignalState = (typeof MONITORING_REPORT_GOLDEN_SIGNAL_STATES)[number];
 export type MonitoringReportResourceTier = (typeof MONITORING_REPORT_RESOURCE_TIERS)[number];
+export type MonitoringReportResourceCriticality = 'critical' | 'non-critical' | 'unknown';
 
 export interface MonitoringReportResourceCoverageCounts {
   confirmedRoute: number;
@@ -1056,11 +1056,17 @@ export interface MonitoringReportResourceCoverageRow {
   exclusionReason?: 'resource-type' | 'monitor-disable' | 'monitoring-tier';
   /** Classification observed for the configured tier tag in this scan. */
   monitoringTier?: MonitoringReportResourceTier;
+  criticality?: MonitoringReportResourceCriticality;
   /** An enabled alert covering this resource matched the company's configured custom-alert tag. */
   customAlert?: true;
   /** Stable availability check ID, present when the scan verified the linked test's route. */
   availabilityActionId?: string;
-  signals: { signal: MonitoringReportGoldenSignal; state: MonitoringReportGoldenSignalState }[];
+  signals: {
+    signal: MonitoringReportGoldenSignal;
+    state: MonitoringReportGoldenSignalState;
+    /** A reviewed catalogue condition with a deployable intent for this gap. */
+    recommendedConditionId?: string;
+  }[];
 }
 
 export interface MonitoringReportGoldenSignalCounts {
@@ -1081,10 +1087,21 @@ export interface MonitoringReportResourceCoverage {
     environment: MonitoringReportFinding['environment']['value'];
     counts: MonitoringReportResourceCoverageCounts;
   }[];
+  /** Complete inventory counts for the tier policy applied by this scan. */
+  byTier?: { tier: MonitoringReportResourceTier; counts: MonitoringReportResourceCoverageCounts }[];
+  /** Complete inventory counts for the resource criticality policy applied by this scan. */
+  byCriticality?: { criticality: MonitoringReportResourceCriticality; counts: MonitoringReportResourceCoverageCounts }[];
   /** Bounded drill-down. Counts include resources omitted from this list. */
   resources: ReportBoundedRows<MonitoringReportResourceCoverageRow>;
   /** Applicable signals are evaluated on eligible resources. */
   signals: MonitoringReportGoldenSignalCounts[];
+}
+
+export interface MonitoringReportPriorityProof {
+  actionId: string;
+  kind: 'metric-route-configured' | 'metric-rule-enabled' | 'service-health-configured' | 'golden-signal-configured';
+  /** Complete scan observations that establish the specific outcome. */
+  sources: MonitoringReportSource[];
 }
 
 /** Comparable evidence from a previous completed report for the same subscription. */
@@ -1102,6 +1119,8 @@ export interface MonitoringReportScopeData {
   criticalConditions: MonitoringReportConditionCounts;
   findings: ReportBoundedRows<MonitoringReportFinding>;
   actions: ReportBoundedRows<MonitoringReportAction>;
+  /** Positive clearing evidence for stable action IDs, independent of the gap list cap. */
+  priorityProofs?: ReportBoundedRows<MonitoringReportPriorityProof>;
   activity: MonitoringReportAlertActivity;
   costs: ReportBoundedRows<MonitoringReportCost>;
   coverageSummary?: MonitoringReportCoverageSummary;
