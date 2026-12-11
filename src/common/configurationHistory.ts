@@ -335,6 +335,11 @@ export interface ConfigurationHistoryPageCoverage {
   complete: boolean;
   gapResourceCount: number;
   unsupportedTypeCount: number;
+  historyRestart?: {
+    reason: 'cloud-account-replaced' | 'registration-replaced';
+    /** Observation time of the first published baseline for the replacement. */
+    observedAt: string;
+  };
 }
 
 export interface ConfigurationHistoryChangedSinceResponse {
@@ -347,3 +352,32 @@ export interface ConfigurationHistoryChangedSinceResponse {
 }
 
 export type ConfigurationHistoryResponse<T> = T | ConfigurationHistoryNotEnabledResponse;
+
+export interface ConfigurationHistoryBackupMembershipQuery {
+  resourceId: string;
+  /** Requested UTC time. The API uses the current time when omitted. */
+  at?: string;
+}
+
+export interface ConfigurationHistoryBackupMembership {
+  provider: 'recoveryServicesVault' | 'backupVault';
+  itemId: string;
+  vaultId: string;
+  policyId?: string;
+  state: 'protected' | 'pending' | 'stopped' | 'soft-deleted' | 'error' | 'unknown';
+}
+
+export type ConfigurationHistoryBackupMembershipResponse = ConfigurationHistoryResponse<{
+  status: 'enabled';
+  resourceId: string;
+  requestedAt: string;
+} & (
+  | { coverage: 'unknown'; reason: 'outside-retention' | 'not-observed'; memberships: [] }
+  | {
+      /** Complete covers the observed vaults in this subscription. */
+      coverage: 'complete' | 'partial';
+      observedFrom: string;
+      observedThrough: string;
+      memberships: ConfigurationHistoryBackupMembership[];
+    }
+)>;
