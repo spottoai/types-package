@@ -35,6 +35,8 @@ const assistedSetupSubscriptionLimit: 100 = AZURE_SP_SETUP_MAX_SELECTED_SUBSCRIP
 const keyVaultReaderPermissionKey: AzureSpPermissionKey = 'keyVaultReader';
 const reportsReadPermissionKey: AzureSpPermissionKey = 'graphReportsReadAll';
 void reportsReadPermissionKey;
+const licenseWritePermissionKey: AzureSpPermissionKey = 'graphLicenseAssignmentReadWriteAll';
+void licenseWritePermissionKey;
 const mailboxSettingsReadPermissionKey: AzureSpPermissionKey = 'graphMailboxSettingsRead';
 void mailboxSettingsReadPermissionKey;
 // Each fix type grants through its own role definition and assignment keys.

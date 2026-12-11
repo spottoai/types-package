@@ -118,6 +118,7 @@ export type AzureSpPermissionKey =
   | 'graphAuditLogReadAll'
   | 'graphPolicyReadAll'
   | 'graphLicenseAssignmentReadAll'
+  | 'graphLicenseAssignmentReadWriteAll'
   | 'graphReportsReadAll'
   | 'graphOrganizationReadAll'
   | 'graphMailboxSettingsRead'
