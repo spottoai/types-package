@@ -205,6 +205,11 @@ export interface RecommendationAuthoringProposalRequest extends RecommendationAu
   conversation?: { role: 'author' | 'assistant'; content: string }[];
   /** Authorize a finished preview before including its sanitized summary in Describe. */
   preview?: { ruleId: string; previewId: string };
+  /**
+   * The author allows a public web search for this request. Only general search terms leave Spotto, never the
+   * author's text. Microsoft Learn lookups don't need this and are always allowed.
+   */
+  allowWebSearch?: boolean;
 }
 
 export interface RecommendationAuthoringProposalAccepted {
@@ -217,7 +222,19 @@ export interface RecommendationAuthoringProposalWorkRequested {
   jobId: string;
 }
 
-export type RecommendationAuthoringProposalResult =
+export type RecommendationAuthoringResearchSource = 'microsoftLearn' | 'web';
+
+/** What Describe looked up before drafting, so the author can see exactly what left Spotto and what was read. */
+export interface RecommendationAuthoringProposalResearch {
+  /** The search terms sent, at most eight. */
+  searches: { source: RecommendationAuthoringResearchSource; query: string }[];
+  /** The pages read, at most ten HTTPS links. */
+  sources: { source: RecommendationAuthoringResearchSource; title: string; url: string }[];
+  /** Present only when the author allowed web search. Unavailable means drafting continued without it. */
+  webSearch?: 'searched' | 'notNeeded' | 'unavailable';
+}
+
+export type RecommendationAuthoringProposalResult = (
   | {
       kind: 'proposal';
       definition: RecommendationAuthoringDefinition;
@@ -229,7 +246,11 @@ export type RecommendationAuthoringProposalResult =
     }
   | { kind: 'suggestions'; message: string; options: { title: string; summary: string }[] }
   | { kind: 'unsupported'; message: string }
-  | { kind: 'clarification'; message: string };
+  | { kind: 'clarification'; message: string }
+) & {
+  /** Results generated before research was recorded omit it, as do requests that needed no lookups. */
+  research?: RecommendationAuthoringProposalResearch;
+};
 
 /** Terminal failures of an accepted job. Admission errors use HTTP status codes. */
 export type RecommendationAuthoringProposalFailure = 'timeout' | 'modelUnavailable' | 'aiDisabled' | 'permissionRevoked' | 'internal';

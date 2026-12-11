@@ -10,6 +10,7 @@ import type {
   RecommendationAuthoringProposalAccepted,
   RecommendationAuthoringProposalJob,
   RecommendationAuthoringProposalRequest,
+  RecommendationAuthoringProposalResult,
   RecommendationAuthoringProposalWorkRequested,
   RecommendationAuthoringProjection,
   RecommendationAuthoringPublicationScope,
@@ -122,6 +123,7 @@ const proposalRequest = {
   message: 'Add an Owner tag check to the rule in my editor',
   current: definition,
   conversation: [{ role: 'author', content: 'Find storage accounts in australiaeast' }],
+  allowWebSearch: true,
 } satisfies RecommendationAuthoringProposalRequest;
 const accepted = { jobId: 'job-1' } satisfies RecommendationAuthoringProposalAccepted;
 const proposalWork = { companyId: 'msp', jobId: accepted.jobId } satisfies RecommendationAuthoringProposalWorkRequested;
@@ -153,8 +155,28 @@ const completed = {
     assumptions: ['An empty Owner tag counts as missing.'],
     validation: { outcome: 'valid', validatorVersion: schema.validatorVersion, detectorDigest: 'detector-digest' },
     message: 'Review the proposed Owner tag check.',
+    research: {
+      searches: [
+        { source: 'microsoftLearn', query: 'Azure Resource Graph tags isempty' },
+        { source: 'web', query: 'Azure tag naming conventions' },
+      ],
+      sources: [
+        { source: 'microsoftLearn', title: 'Use tags', url: 'https://learn.microsoft.com/azure/azure-resource-manager/management/tag-resources' },
+      ],
+      webSearch: 'searched',
+    },
   },
 } satisfies RecommendationAuthoringProposalJob;
+const unsupportedWithResearch = {
+  kind: 'unsupported',
+  message: 'Runtime utilization is not in Azure Resource Graph.',
+  research: { searches: [], sources: [], webSearch: 'unavailable' },
+} satisfies RecommendationAuthoringProposalResult;
+const unknownResearchSource: RecommendationAuthoringProposalResult = {
+  ...unsupportedWithResearch,
+  // @ts-expect-error Research names a known source.
+  research: { searches: [{ source: 'bing', query: 'x' }], sources: [] },
+};
 const failed = { ...job, state: 'failed', reason: 'modelUnavailable' } satisfies RecommendationAuthoringProposalJob;
 
 // @ts-expect-error Saved editor state uses query mode.
@@ -168,6 +190,7 @@ const discardedWithSnapshot: RecommendationAuthoringProposalJob = { ...job, stat
 // @ts-expect-error Admission errors are separate from failures of accepted jobs.
 const invalidFailure: RecommendationAuthoringProposalJob = { ...job, state: 'failed', reason: 'quotaExceeded' };
 
+void unknownResearchSource;
 void scope;
 void unpublishedPreview;
 void floatingScope;
