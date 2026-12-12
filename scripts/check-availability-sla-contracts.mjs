@@ -106,7 +106,7 @@ test('the projection rejects inconsistent or optimistic content', () => {
   }
 });
 
-test('the availability summary carries the group offer, upgrade and partial coverage', () => {
+test('the availability summary carries the covering group offer, upgrade and partial coverage', () => {
   const p = projection();
   const summary = toSlaAvailabilitySummary(p.assessments[0], p.redundancySets);
   assert.deepEqual(summary, {
@@ -115,10 +115,12 @@ test('the availability summary carries the group offer, upgrade and partial cove
     offerKey: 'virtual-machines/single/premium',
     measures: 'Virtual machine connectivity',
     redundancySetId: 'zones:fixture',
-    groupPercent: 99.99,
     upgradePercent: 99.99,
   });
   assert.equal(isSlaAvailabilitySummary(summary), true);
+  // Only a member the set's offer covers shows the group percentage; another member of the same set keeps its own.
+  const covered = assessment(vm('vm-a'), { status: 'qualified', percent: 99.99, offerKey: 'virtual-machines/zones', upgradePath: undefined });
+  assert.equal(toSlaAvailabilitySummary(covered, p.redundancySets).groupPercent, 99.99);
   const partial = toSlaAvailabilitySummary(
     assessment(vm('vm-d'), { status: 'no-financial-sla', percent: null, uncoveredOperations: ['write'], redundancySetId: undefined })
   );

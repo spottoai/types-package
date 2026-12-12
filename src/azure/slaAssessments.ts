@@ -190,7 +190,7 @@ export interface SlaAvailabilitySummary {
   measures?: string;
   /** Present when the resource belongs to a proven redundancy set. */
   redundancySetId?: string;
-  /** The set's group offer, when the set earns one. */
+  /** The set's group offer, when the set earns one and it covers this resource (a member outside it keeps its own offer). */
   groupPercent?: number;
   /** The next higher offer's percentage, when one exists. */
   upgradePercent?: number;
@@ -208,7 +208,7 @@ export function toSlaAvailabilitySummary(assessment: SlaAssessment, redundancySe
     ...(assessment.offerKey ? { offerKey: assessment.offerKey } : {}),
     ...(assessment.measures ? { measures: assessment.measures } : {}),
     ...(assessment.redundancySetId ? { redundancySetId: assessment.redundancySetId } : {}),
-    ...(set?.percent !== undefined ? { groupPercent: set.percent } : {}),
+    ...(set?.percent !== undefined && set.offerKey === assessment.offerKey ? { groupPercent: set.percent } : {}),
     ...(assessment.upgradePath ? { upgradePercent: assessment.upgradePath.percent } : {}),
     ...(partial ? { partial: true as const } : {}),
   };
