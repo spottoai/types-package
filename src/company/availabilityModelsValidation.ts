@@ -35,10 +35,18 @@ const stepErrors = (where: string, value: unknown): string[] => {
     if (name) errors.push(name);
     if (value.basis !== 'native' && value.basis !== 'stated') errors.push(`${where}.basis must be native or stated.`);
     if (value.basis === 'native' && !isString(value.redundancySetId)) errors.push(`${where}.redundancySetId is required for a native group.`);
+    if (value.basis === 'stated' && value.redundancySetId !== undefined && !isString(value.redundancySetId)) {
+      errors.push(`${where}.redundancySetId must be a non-empty string.`);
+    }
     if (!Array.isArray(value.members) || value.members.length < 2 || value.members.length > AVAILABILITY_MODEL_LIMITS.membersPerGroup) {
       errors.push(`${where}.members must list 2 to ${AVAILABILITY_MODEL_LIMITS.membersPerGroup} resources.`);
     } else {
       value.members.forEach((member, index) => errors.push(...memberErrors(`${where}.members[${index}]`, member)));
+      // A resource counted twice would overstate the group's availability.
+      const keys = value.members
+        .filter(isRecord)
+        .map(member => [member.providerName, member.scopeId, member.resourceId].map(part => String(part).toLowerCase()).join('|'));
+      if (new Set(keys).size !== keys.length) errors.push(`${where}.members must not list the same resource twice.`);
     }
     const note = textError(`${where}.note`, value.note, AVAILABILITY_MODEL_LIMITS.noteLength, false);
     if (note) errors.push(note);

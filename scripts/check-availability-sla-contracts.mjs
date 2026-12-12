@@ -84,6 +84,12 @@ test('the projection rejects inconsistent or optimistic content', () => {
     'wrong schema version': p => (p.schemaVersion = 2),
     'summary count mismatch': p => (p.summary.assessed = 3),
     'status counts mismatch': p => (p.summary.byStatus.qualified = 2),
+    'status counts swapped with the same total': p => {
+      p.summary.byStatus.qualified = 0;
+      p.summary.byStatus.unknown = 2;
+    },
+    'duplicate resource in another case': p => (p.assessments[1].resourceId = vm('vm-a').toUpperCase()),
+    'redundancy set the resource is not in': p => (p.assessments[3].redundancySetId = 'zones:fixture'),
     'unknown status': p => (p.assessments[0].status = 'maybe'),
     'percent on unknown': p => (p.assessments[3].percent = 99.9),
     'percent out of range': p => (p.assessments[2].percent = 120),
@@ -119,6 +125,7 @@ test('the availability summary carries the group offer, upgrade and partial cove
   assert.equal(partial.partial, true);
   assert.equal(partial.percent, null);
   assert.equal(isSlaAssessment(assessment(vm('vm-e'), { status: 'no-financial-sla', percent: 99.9 })), false);
+  assert.equal(isSlaAvailabilitySummary({ status: 'unknown', percent: 99.9 }), false);
 });
 
 test('allowed downtime uses a 730-hour month', () => {
@@ -156,6 +163,8 @@ test('availability model input validation', () => {
     'repeated step id': m => (m.paths[0].steps[1].stepId = 's1'),
     'group of one': m => (m.paths[0].steps[1].members = [member('vm-a')]),
     'native group without set': m => delete m.paths[0].steps[1].redundancySetId,
+    'stated group with a non-string set': m => Object.assign(m.paths[0].steps[1], { basis: 'stated', redundancySetId: 7 }),
+    'same member twice in a group': m => (m.paths[0].steps[1].members = [member('vm-a'), { ...member('vm-a'), resourceId: vm('VM-A') }]),
     'unknown provider': m => (m.paths[0].steps[0].member.providerName = 'oracle'),
     'external percent out of range': m => (m.paths[0].steps[2].percent = 101),
     'external without source': m => delete m.paths[0].steps[2].sourceNote,

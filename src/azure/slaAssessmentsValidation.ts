@@ -30,6 +30,12 @@ const isFactValue = (value: unknown): boolean =>
   (Array.isArray(value) && value.every(item => typeof item === 'string'));
 const isConditionValue = (value: unknown): boolean => isScalar(value) || (Array.isArray(value) && value.every(isScalar));
 
+/** A percentage is claimed only for a met offer. */
+const isClaimedPercent = (status: unknown, percent: unknown): boolean =>
+  isNullablePercent(percent) && (percent === null || status === 'qualified' || status === 'group-dependent');
+
+const normalizedId = (id: string): string => id.trim().toLowerCase().replace(/\/+$/, '');
+
 const isOfferReference = (value: unknown): boolean => isRecord(value) && isString(value.offerKey) && isPercent(value.percent);
 
 const isFact = (value: unknown): boolean =>
@@ -69,9 +75,7 @@ export const isSlaAssessment = (value: unknown): value is SlaAssessment =>
   isOptionalString(value.serviceId) &&
   isString(value.status) &&
   STATUSES.has(value.status) &&
-  isNullablePercent(value.percent) &&
-  // A percentage is claimed only for a met offer.
-  (value.percent === null || value.status === 'qualified' || value.status === 'group-dependent') &&
+  isClaimedPercent(value.status, value.percent) &&
   isOptionalString(value.offerKey) &&
   isOptionalString(value.measures) &&
   Array.isArray(value.facts) &&
@@ -98,7 +102,7 @@ export const isSlaAvailabilitySummary = (value: unknown): value is SlaAvailabili
   isRecord(value) &&
   isString(value.status) &&
   STATUSES.has(value.status) &&
-  isNullablePercent(value.percent) &&
+  isClaimedPercent(value.status, value.percent) &&
   isOptionalString(value.offerKey) &&
   isOptionalString(value.measures) &&
   isOptionalString(value.redundancySetId) &&
@@ -106,7 +110,10 @@ export const isSlaAvailabilitySummary = (value: unknown): value is SlaAvailabili
   (value.upgradePercent === undefined || isPercent(value.upgradePercent)) &&
   (value.partial === undefined || value.partial === true);
 
-/** Structural validation plus the cross-checks a reader relies on: summary counts and redundancy set references. */
+/**
+ * Structural validation plus the cross-checks a reader relies on: one row per resource, summary counts that match the
+ * rows, and redundancy set references that name a set the resource belongs to (or, for a scale set, the set it is).
+ */
 export const isSlaAssessmentsProjection = (value: unknown): value is SlaAssessmentsProjection => {
   if (
     !(
@@ -145,9 +152,19 @@ export const isSlaAssessmentsProjection = (value: unknown): value is SlaAssessme
   }
   const projection = value as unknown as SlaAssessmentsProjection;
   if (projection.summary.assessed !== projection.assessments.length) return false;
-  const counted = SLA_ASSESSMENT_STATUSES.reduce((total, status) => total + projection.summary.byStatus[status], 0);
-  if (counted !== projection.assessments.length) return false;
-  const setIds = new Set(projection.redundancySets.map(set => set.id));
-  if (setIds.size !== projection.redundancySets.length) return false;
-  return projection.assessments.every(assessment => assessment.redundancySetId === undefined || setIds.has(assessment.redundancySetId));
+  if (new Set(projection.assessments.map(assessment => normalizedId(assessment.resourceId))).size !== projection.assessments.length) {
+    return false;
+  }
+  const counts = new Map<string, number>();
+  for (const assessment of projection.assessments) counts.set(assessment.status, (counts.get(assessment.status) ?? 0) + 1);
+  if (!SLA_ASSESSMENT_STATUSES.every(status => projection.summary.byStatus[status] === (counts.get(status) ?? 0))) return false;
+  const sets = new Map(projection.redundancySets.map(set => [set.id, set]));
+  if (sets.size !== projection.redundancySets.length) return false;
+  return projection.assessments.every(assessment => {
+    if (assessment.redundancySetId === undefined) return true;
+    const set = sets.get(assessment.redundancySetId);
+    if (!set) return false;
+    const resourceId = normalizedId(assessment.resourceId);
+    return normalizedId(set.id) === resourceId || set.memberIds.some(memberId => normalizedId(memberId) === resourceId);
+  });
 };
