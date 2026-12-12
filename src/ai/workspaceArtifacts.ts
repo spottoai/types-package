@@ -1,5 +1,6 @@
 import type { AICustomerDecisionBriefOutput, AIChatRetrievalSourceType } from './index.js';
 import type { AIChatWorkspaceGraphPayload } from './workspaceGraph.js';
+import type { AIChatWorkspaceTimelinePayload } from './workspaceTimeline.js';
 
 export type AIChatWorkspaceArtifactKind =
   | 'metricGroup'
@@ -11,7 +12,8 @@ export type AIChatWorkspaceArtifactKind =
   | 'kpi'
   | 'scenario'
   | 'recommendations'
-  | 'graph';
+  | 'graph'
+  | 'timeline';
 
 export type AIChatWorkspaceArtifactDataMode = 'snapshot' | 'liveView' | 'snapshotWithLiveRefresh';
 
@@ -27,7 +29,8 @@ export type AIChatWorkspacePresentation =
   | 'report'
   | 'scenario'
   | 'recommendations'
-  | 'graph';
+  | 'graph'
+  | 'timeline';
 
 export type AIChatWorkspaceTimeRangePreset = 'P7D' | 'P30D' | 'P90D' | 'P180D' | 'P1Y' | 'currentBillingPeriod' | 'previousBillingPeriod';
 
@@ -199,6 +202,14 @@ export const AI_CHAT_WORKSPACE_CAPABILITIES = [
     presentations: ['recommendations'],
     dataModes: ['snapshot'],
   },
+  /** A bounded, server-built timeline of live alerts, Activity Log changes and Service Health events; never model-authored. */
+  {
+    viewId: 'cloud.activity.timeline',
+    version: 1,
+    artifactKind: 'timeline',
+    presentations: ['timeline'],
+    dataModes: ['snapshot'],
+  },
 ] as const;
 
 export const AI_CHAT_WORKSPACE_GENERIC_VIEW_IDS = [
@@ -209,6 +220,7 @@ export const AI_CHAT_WORKSPACE_GENERIC_VIEW_IDS = [
   'cloud.relationships.graph',
   'genericScenario',
   'genericRecommendations',
+  'cloud.activity.timeline',
 ] as const;
 export const AI_CHAT_REPORT_STRATEGY_IDS = [
   'security.landscape@1',
@@ -730,7 +742,8 @@ type AIChatWorkspaceSnapshotContent =
   | { kind: 'kpi'; snapshot: { payload: AIChatWorkspaceKpiPayload } }
   | { kind: 'scenario'; snapshot: { payload: AIChatWorkspaceScenarioPayload } }
   | { kind: 'recommendations'; snapshot: { payload: AIChatWorkspaceRecommendationCardsPayload } }
-  | { kind: 'graph'; snapshot: { payload: AIChatWorkspaceGraphPayload } };
+  | { kind: 'graph'; snapshot: { payload: AIChatWorkspaceGraphPayload } }
+  | { kind: 'timeline'; snapshot: { payload: AIChatWorkspaceTimelinePayload } };
 
 type AIChatWorkspaceChartRecipe = Extract<
   AIChatWorkspaceLiveViewRecipe,

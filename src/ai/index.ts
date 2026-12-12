@@ -17,6 +17,7 @@ export * from './followUps.js';
 export * from './conversationHistory.js';
 export * from './workspaceArtifacts.js';
 export * from './workspaceGraph.js';
+export * from './workspaceTimeline.js';
 export * from './answerPresentation.js';
 
 export type AIResponseStatus = 'complete' | 'needsClarification' | 'needsMoreMetrics';

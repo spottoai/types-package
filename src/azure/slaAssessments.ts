@@ -104,6 +104,7 @@ export interface SlaRecoveryCommitment {
 }
 
 export interface SlaAssessment {
+  /** The ARM resource id, lowercase (as are redundancy set ids and member ids), so readers can join on it directly. */
   resourceId: string;
   /** Lowercase ARM type, for example `microsoft.compute/virtualmachines`. */
   resourceType: string;
