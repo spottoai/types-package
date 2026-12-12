@@ -319,6 +319,8 @@ export interface ConfigurationHistoryChangedSinceQuery {
   includeDeleted?: boolean;
   cursor?: string;
   limit?: number;
+  /** Request the compact scope overview when it covers the whole interval. */
+  overview?: boolean;
 }
 
 export interface ConfigurationHistoryChangedSinceItem {
@@ -349,6 +351,13 @@ export interface ConfigurationHistoryChangedSinceResponse {
   items: ConfigurationHistoryChangedSinceItem[];
   coverage: ConfigurationHistoryPageCoverage;
   nextCursor?: string;
+  /** Present when the compact lookup supplies a scope-wide count and items page changes only. */
+  overview?: ConfigurationHistoryActivityOverview;
+}
+
+export interface ConfigurationHistoryActivityOverview {
+  firstObservedCount: number;
+  firstObservedAt?: string;
 }
 
 export type ConfigurationHistoryResponse<T> = T | ConfigurationHistoryNotEnabledResponse;
