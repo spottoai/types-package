@@ -3,9 +3,13 @@ import { hasExactlyKeys, isBoundedPlainText, isCalendarDate, isIsoUtcTimestamp, 
 import { MONITORING_REPORT_WORKSPACE_TABLE_PLANS, type MonitoringReportWindow } from './contracts';
 import {
   MONITORING_LOGGING_DESIGN_CHECK_STATES,
+  MONITORING_LOGGING_DESIGN_CHECKS,
   MONITORING_LOGGING_DESIGN_GROUPS,
   MONITORING_LOGGING_EVIDENCE_SOURCES,
+  MONITORING_LOGGING_SAVING_KINDS,
+  MONITORING_LOGGING_SAVING_RULES,
   MONITORING_LOGGING_SAVINGS_GATES,
+  MONITORING_LOGGING_WAVE_KINDS,
   type MonitoringLoggingDesignPolicy,
   type MonitoringLoggingSpendMateriality,
 } from './loggingDesign';
@@ -65,6 +69,8 @@ const policyFields = [
   'spendMateriality',
 ] as const satisfies readonly (keyof MonitoringLoggingDesignPolicy)[];
 
+export const isMonitoringLoggingDesignRevision = (value: unknown): value is string => isBoundedPlainText(value, 160);
+
 export function isMonitoringLoggingDesignPolicy(value: unknown): value is MonitoringLoggingDesignPolicy {
   if (!shape(value, [], policyFields)) return false;
   const { namingConvention, productionRetention } = value;
@@ -85,6 +91,7 @@ export function isMonitoringLoggingDesignPolicy(value: unknown): value is Monito
 }
 
 type Row = Record<string, unknown>;
+const uniqueRowIds = (items: Row[]): boolean => new Set(items.map(item => item.id)).size === items.length;
 const rows = (value: unknown, limit: number, valid: (value: unknown) => value is Row): boolean =>
   shape(value, ['totalCount', 'rows', 'omittedCount']) && count(value.totalCount) && count(value.omittedCount) && isBoundedRows(value, limit, valid);
 
@@ -97,16 +104,20 @@ function evidence(value: unknown): boolean {
   );
 }
 
+const knownCheckGroups: ReadonlyMap<string, string> = new Map(MONITORING_LOGGING_DESIGN_CHECKS.map(check => [check.id, check.group]));
+
 function isCheck(value: unknown): value is Row {
   return (
-    shape(value, ['id', 'group', 'state', 'title', 'explanation', 'evidence', 'affectedNodeIds'], ['guidanceUrl', 'fix']) &&
+    shape(value, ['id', 'group', 'state', 'title', 'explanation', 'evidence', 'affectedNodeIds'], ['affectedNodeCount', 'guidanceUrl', 'fix']) &&
     isReportEntityId(value.id) &&
     oneOf(value.group, MONITORING_LOGGING_DESIGN_GROUPS) &&
+    (knownCheckGroups.get(value.id) ?? value.group) === value.group &&
     oneOf(value.state, MONITORING_LOGGING_DESIGN_CHECK_STATES) &&
     text(value.title) &&
     explanation(value.explanation) &&
     evidence(value.evidence) &&
     ids(value.affectedNodeIds) &&
+    optional(value.affectedNodeCount, total => count(total) && total >= (value.affectedNodeIds as string[]).length) &&
     optional(value.guidanceUrl, url => isBoundedPlainText(url, 512) && /^https:\/\/learn\.microsoft\.com\//i.test(url)) &&
     optional(
       value.fix,
@@ -333,13 +344,16 @@ function isSaving(value: unknown): value is Row {
     !isReportEntityId(value.id) ||
     !isReportEntityId(value.workspaceId) ||
     !text(value.title) ||
-    !optional(value.preferredChangeId, isReportEntityId)
+    !optional(value.preferredChangeId, isReportEntityId) ||
+    !optional(value.kind, kind => oneOf(kind, MONITORING_LOGGING_SAVING_KINDS))
   )
     return false;
   const { gates } = value;
+  const kindGates: readonly string[] | undefined =
+    value.kind === undefined ? undefined : MONITORING_LOGGING_SAVING_RULES[value.kind as keyof typeof MONITORING_LOGGING_SAVING_RULES].gates;
   if (
     !Array.isArray(gates) ||
-    gates.length === 0 ||
+    (gates.length === 0 && kindGates?.length !== 0) ||
     gates.length > MONITORING_LOGGING_SAVINGS_GATES.length ||
     !gates.every(
       gate =>
@@ -348,14 +362,15 @@ function isSaving(value: unknown): value is Row {
         oneOf(gate.state, ['passed', 'blocked', 'unverified']) &&
         optional(gate.explanation, explanation)
     ) ||
-    new Set(gates.map(gate => gate.kind)).size !== gates.length
+    new Set(gates.map(gate => gate.kind)).size !== gates.length ||
+    (kindGates !== undefined && (gates.length !== kindGates.length || !gates.every(gate => kindGates.includes(gate.kind))))
   )
     return false;
   const base = ['id', 'workspaceId', 'title', 'gates', 'state'];
-  if (oneOf(value.state, ['needs-review', 'blocked'])) return shape(value, base, ['preferredChangeId']);
+  if (oneOf(value.state, ['needs-review', 'blocked'])) return shape(value, base, ['kind', 'preferredChangeId']);
   if (
     value.state !== 'estimated' ||
-    !shape(value, [...base, 'impact', 'materiality', 'observationWindow', 'inputs', 'monthlyAmount'], ['preferredChangeId']) ||
+    !shape(value, [...base, 'impact', 'materiality', 'observationWindow', 'inputs', 'monthlyAmount'], ['kind', 'preferredChangeId']) ||
     !gates.every(gate => gate.state === 'passed') ||
     !oneOf(value.impact, ['low', 'medium', 'high']) ||
     !isMateriality(value.materiality) ||
@@ -381,7 +396,8 @@ function isSaving(value: unknown): value is Row {
     inputs.rates.length > 0 &&
     inputs.rates.length <= 12 &&
     inputs.rates.every(rate => isRate(rate) && rate.currencyCode === monthlyAmount.currencyCode) &&
-    (inputs.targetPlan === undefined || MONITORING_LOGGING_SAVINGS_GATES.every(kind => gates.some(gate => gate.kind === kind)))
+    (inputs.targetPlan === undefined || MONITORING_LOGGING_SAVINGS_GATES.every(kind => gates.some(gate => gate.kind === kind))) &&
+    (value.kind === undefined || (value.kind === 'table-plan') === (inputs.targetPlan !== undefined))
   );
 }
 
@@ -392,7 +408,7 @@ function isWave(value: unknown): value is Row {
       ['kind', 'title', 'findingIds', 'risk', 'verifyOnNewerScan'],
       ['effortHours', 'costScenarios', 'rollback', 'ruleDefinitionIds', 'retirementReviewAtUtc']
     ) ||
-    !oneOf(value.kind, ['contain-risk', 'collect-consistently', 'move-telemetry', 'consolidate-routing', 'retirement-review']) ||
+    !oneOf(value.kind, MONITORING_LOGGING_WAVE_KINDS) ||
     !text(value.title) ||
     !ids(value.findingIds) ||
     !oneOf(value.risk, ['low', 'medium', 'high']) ||
@@ -427,7 +443,10 @@ export const MONITORING_LOGGING_DESIGN_SECTIONS = [
 
 export function hasValidMonitoringLoggingDesignSections(value: Row): boolean {
   return (
-    optional(value.designChecks, collection => rows(collection, 200, isCheck)) &&
+    optional(
+      value.designChecks,
+      collection => rows(collection, 200, isCheck) && uniqueRowIds((collection as { rows: Row[] }).rows)
+    ) &&
     optional(value.designScore, isScore) &&
     optional(value.regions, collection => rows(collection, 100, isRegion)) &&
     optional(value.routes, collection => rows(collection, 1200, isRoute)) &&

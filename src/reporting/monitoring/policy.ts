@@ -7,7 +7,7 @@ import {
   type MonitoringApprovedWindowInput,
 } from './approvedWindows';
 import type { MonitoringLoggingDesignPolicy } from './loggingDesign';
-import { isMonitoringLoggingDesignPolicy } from './loggingDesignValidation';
+import { isMonitoringLoggingDesignPolicy, isMonitoringLoggingDesignRevision } from './loggingDesignValidation';
 
 export interface MonitoringPolicyTag {
   source: 'azure' | 'spotto';
@@ -50,6 +50,8 @@ export interface MonitoringPolicyResponse {
   revision: string;
   /** Revision of the scan-applied tag rules, independent of display weights. */
   scanPolicyRevision?: string;
+  /** Revision of `configuration.loggingDesign`. It changes only when the logging design answers change. */
+  loggingDesignRevision?: string;
   configuration: MonitoringPolicyConfiguration;
 }
 
@@ -133,10 +135,11 @@ export function isMonitoringPolicyConfigurationInput(value: unknown): value is M
 export function isMonitoringPolicyResponse(value: unknown): value is MonitoringPolicyResponse {
   return (
     isPlainRecord(value) &&
-    hasExactlyKeys(value, ['companyId', 'revision', 'configuration'], ['scanPolicyRevision']) &&
+    hasExactlyKeys(value, ['companyId', 'revision', 'configuration'], ['scanPolicyRevision', 'loggingDesignRevision']) &&
     isReportEntityId(value.companyId) &&
     isBoundedPlainText(value.revision, 160) &&
     (value.scanPolicyRevision === undefined || isMonitoringScanPolicyRevision(value.scanPolicyRevision)) &&
+    (value.loggingDesignRevision === undefined || isMonitoringLoggingDesignRevision(value.loggingDesignRevision)) &&
     isMonitoringPolicyConfiguration(value.configuration)
   );
 }

@@ -133,6 +133,71 @@ test('logging design and spend keep unread evidence, estimated savings and retir
   }
 });
 
+test('logging checks, savings and policy revisions follow the shared catalogue', () => {
+  const counts = { pass: 0, fail: 1, review: 0, unknown: 0 };
+  const check = {
+    id: 'data-location.geography',
+    group: 'data-location',
+    state: 'fail',
+    title: 'Telemetry is stored outside an allowed geography',
+    explanation: 'An application reports to a component in another geography.',
+    evidence: [{ source: 'application-insights', id: 'component-route' }],
+    affectedNodeIds: ['application'],
+    affectedNodeCount: 30,
+  };
+  const rate = { provenance: 'retail', region: 'australiaeast', currencyCode: 'AUD', unitRate: '0.5', asOfUtc: window.throughExclusive, meterId: 'meter-1' };
+  const materiality = {
+    currencyCode: 'AUD',
+    minorUnitScale: 2,
+    medium: { monthlyAmountMinor: 1000, sharePercent: 5 },
+    high: { monthlyAmountMinor: 5000, sharePercent: 10 },
+  };
+  const gates = kinds => kinds.map(kind => ({ kind, state: 'passed' }));
+  const estimated = {
+    id: 'basic-logs',
+    workspaceId: 'ops-logs',
+    title: 'Move eligible tables to Basic',
+    kind: 'table-plan',
+    gates: gates(['target-plan', 'alert-rules', 'security-detections', 'provider-insights', 'workbooks', 'query-usage', 'retention']),
+    state: 'estimated',
+    impact: 'medium',
+    materiality,
+    observationWindow: window,
+    inputs: { billableGB: 40, currentPlan: 'analytics', targetPlan: 'basic', rates: [rate] },
+    monthlyAmount: { minimumMinor: 1500, maximumMinor: 1800, currencyCode: 'AUD', minorUnitScale: 2 },
+  };
+  const commitment = { id: 'commitment', workspaceId: 'ops-logs', title: 'Review the commitment tier', kind: 'commitment-tier', gates: [], state: 'needs-review' };
+  const base = {
+    coverage: { applicationInsights: 'complete', diagnosticSettings: 'complete', machineAssociations: 'not-collected', heartbeat: 'not-collected' },
+    unresolvedRouteCount: 0,
+    workspaces: rows(),
+    actions: rows(),
+    designChecks: rows(check),
+    designScore: { counts, groups: [{ group: 'data-location', weight: 20, counts }], bounds: { minimum: 0, maximum: 0 }, provisional: false, topCheckId: check.id },
+    savings: rows(estimated, commitment),
+  };
+  for (const contracts of [cjs, esm]) {
+    const accepts = workspaceArchitecture => contracts.isMonitoringReportEvidence(withReport({ workspaceArchitecture }));
+    assert.equal(accepts(base), true);
+    assert.equal(contracts.MONITORING_LOGGING_DESIGN_CHECKS.length, new Set(contracts.MONITORING_LOGGING_DESIGN_CHECKS.map(item => item.id)).size);
+    assert.equal(contracts.isMonitoringLoggingDesignPolicy({ separateProduction: true }), true);
+    // A known check ID stays in its catalogue group; an unknown ID is accepted so providers can add checks first.
+    assert.equal(accepts({ ...base, designChecks: rows({ ...check, group: 'naming' }) }), false);
+    assert.equal(accepts({ ...base, designChecks: rows({ ...check, id: 'data-location.future-check' }) }), true);
+    assert.equal(accepts({ ...base, designChecks: rows(check, check) }), false);
+    assert.equal(accepts({ ...base, designChecks: rows({ ...check, affectedNodeCount: 0 }) }), false);
+    // A saving kind fixes its gate set, and only a table-plan saving names a target plan.
+    assert.equal(accepts({ ...base, savings: rows({ ...estimated, gates: estimated.gates.slice(1) }) }), false);
+    assert.equal(accepts({ ...base, savings: rows({ ...estimated, kind: 'retention' }) }), false);
+    assert.equal(accepts({ ...base, savings: rows({ ...commitment, gates: gates(['retention']) }) }), false);
+    assert.equal(accepts({ ...base, savings: rows({ ...commitment, kind: 'unknown-kind' }) }), false);
+    assert.equal(accepts({ ...base, savings: rows({ ...commitment, kind: undefined }) }), false);
+    const response = { companyId, revision: '"policy-1"', configuration: { loggingDesign: { allowedGeographies: ['Australia'] } } };
+    assert.equal(contracts.isMonitoringPolicyResponse({ ...response, loggingDesignRevision: 'logging-design-1' }), true);
+    assert.equal(contracts.isMonitoringPolicyResponse({ ...response, loggingDesignRevision: '' }), false);
+  }
+});
+
 test('alert investigation results reject unknown evidence and require derived claim permissions', () => {
   const accountScope = { kind: 'provider-scope', scope };
   const request = { scope, alertInstanceId: 'alert-one' };

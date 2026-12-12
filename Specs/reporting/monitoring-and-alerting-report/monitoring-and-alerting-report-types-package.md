@@ -411,8 +411,9 @@ let readers accept previous scans while Cloud Engine adopts the new fields.
 environment weights, tier, criticality and custom-alert tags, approved windows
 and logging design answers. Every key is optional and the validators reject
 unknown keys, so readers must deploy before writers save a new key.
-`MonitoringPolicyResponse` adds the storage revision for conditional updates
-and the scan-applied `scanPolicyRevision`.
+`MonitoringPolicyResponse` adds the storage revision for conditional updates,
+the scan-applied `scanPolicyRevision` and `loggingDesignRevision`, which
+changes only when the logging design answers change.
 
 - **Approved windows.** `MonitoringPolicyConfigurationInput` accepts
   `MonitoringApprovedWindowInput`: identity, scope (subscription, workload,
@@ -427,7 +428,8 @@ and the scan-applied `scanPolicyRevision`.
   answered design choices: allowed geographies, regional co-location,
   production separation, security destination, access mode, naming
   convention, minimum production retention and spend materiality thresholds
-  in minor currency units.
+  in minor currency units. `isMonitoringLoggingDesignPolicy` validates it on
+  its own.
 
 ## Logging design sections
 
@@ -441,6 +443,28 @@ estimated amount only when every listed gate (target plan, alert rules,
 security detections, provider insights, workbooks, query usage and retention)
 has passed. Readers that predate these sections reject a report that contains
 them.
+
+- **Check catalogue.** `MONITORING_LOGGING_DESIGN_CHECKS` lists the known
+  check IDs with their group and the wave each joins. A check row's ID is
+  unique in the report. A known ID must keep its catalogue group. Readers
+  accept an unknown ID, so a provider can add a check before every reader
+  knows it. An unknown check joins no wave. `affectedNodeIds` holds at most
+  25 examples, and the optional `affectedNodeCount` holds the total.
+- **Saving kinds.** A saving's optional `kind` is one of
+  `MONITORING_LOGGING_SAVING_KINDS`. `MONITORING_LOGGING_SAVING_RULES` fixes
+  the exact gates each kind lists and the wave it joins. Pricing-only kinds
+  (`commitment-tier` and `dedicated-cluster`) list no gates. Only a
+  `table-plan` saving names a target plan.
+- **Waves.** `MONITORING_LOGGING_WAVE_KINDS` gives the wave order. The API
+  places checks and savings by the catalogue and saving rules, and derives
+  retirement reviews from `retire-reminder` fixes.
+- **Section validation.** `hasValidMonitoringLoggingDesignSections` validates
+  the logging sections on their own, so a producer can drop them without
+  losing the rest of the report.
+
+Readers that predate `kind`, `affectedNodeCount` or `loggingDesignRevision`
+reject them, so readers deploy first, before an engine publishes them or the
+API returns the revision.
 
 ## Alert investigation
 

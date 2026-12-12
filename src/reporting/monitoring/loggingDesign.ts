@@ -19,6 +19,58 @@ export type MonitoringLoggingDesignGroup = (typeof MONITORING_LOGGING_DESIGN_GRO
 export const MONITORING_LOGGING_DESIGN_CHECK_STATES = ['pass', 'fail', 'review', 'unknown'] as const;
 export type MonitoringLoggingDesignCheckState = (typeof MONITORING_LOGGING_DESIGN_CHECK_STATES)[number];
 
+/** Ordered planning waves. The API derives them on read; `retirement-review` comes from `retire-reminder` fixes. */
+export const MONITORING_LOGGING_WAVE_KINDS = [
+  'contain-risk',
+  'collect-consistently',
+  'move-telemetry',
+  'consolidate-routing',
+  'retirement-review',
+] as const;
+export type MonitoringLoggingWaveKind = (typeof MONITORING_LOGGING_WAVE_KINDS)[number];
+type MonitoringLoggingChangeWave = Exclude<MonitoringLoggingWaveKind, 'retirement-review'>;
+
+export interface MonitoringLoggingDesignCheckDefinition {
+  id: string;
+  group: MonitoringLoggingDesignGroup;
+  /** Omitted for informational checks that never join a wave. */
+  wave?: MonitoringLoggingChangeWave;
+}
+
+/**
+ * Known design checks. A published check row uses one of these IDs as its `id`, once per report. Readers accept
+ * other IDs so a provider can add a check before every reader knows it; an unknown ID joins no wave.
+ */
+export const MONITORING_LOGGING_DESIGN_CHECKS = [
+  { id: 'topology.workspace-count', group: 'topology', wave: 'move-telemetry' },
+  { id: 'topology.auto-created-workspaces', group: 'topology', wave: 'move-telemetry' },
+  { id: 'topology.monitoring-only-region', group: 'topology', wave: 'move-telemetry' },
+  { id: 'data-location.geography', group: 'data-location', wave: 'move-telemetry' },
+  { id: 'data-location.regional-colocation', group: 'data-location', wave: 'move-telemetry' },
+  { id: 'environment.shared-production', group: 'environment', wave: 'move-telemetry' },
+  { id: 'application-telemetry.workspace-based', group: 'application-telemetry', wave: 'collect-consistently' },
+  { id: 'application-telemetry.component-per-workload', group: 'application-telemetry', wave: 'move-telemetry' },
+  { id: 'application-telemetry.component-region', group: 'application-telemetry', wave: 'move-telemetry' },
+  { id: 'application-telemetry.sampling', group: 'application-telemetry', wave: 'collect-consistently' },
+  { id: 'collection.policy-enforcement', group: 'collection', wave: 'collect-consistently' },
+  { id: 'collection.resource-specific-tables', group: 'collection', wave: 'collect-consistently' },
+  { id: 'collection.duplicate-collection', group: 'collection', wave: 'contain-risk' },
+  { id: 'collection.legacy-agents', group: 'collection', wave: 'collect-consistently' },
+  { id: 'collection.activity-log-export', group: 'collection', wave: 'collect-consistently' },
+  { id: 'collection.platform-log-destination', group: 'collection', wave: 'contain-risk' },
+  { id: 'access.access-control-mode', group: 'access', wave: 'contain-risk' },
+  { id: 'access.local-authentication', group: 'access', wave: 'contain-risk' },
+  { id: 'retention.retention-fit', group: 'retention', wave: 'contain-risk' },
+  { id: 'alerting.workspace-health', group: 'alerting', wave: 'collect-consistently' },
+  { id: 'alerting.service-health-scope', group: 'alerting', wave: 'collect-consistently' },
+  { id: 'alerting.processing-rule-hygiene', group: 'alerting', wave: 'consolidate-routing' },
+  { id: 'alerting.action-group-sprawl', group: 'alerting', wave: 'consolidate-routing' },
+  { id: 'naming.convention', group: 'naming' },
+  { id: 'operations.workbooks-and-dashboards', group: 'operations' },
+  { id: 'security.sentinel-health', group: 'security', wave: 'contain-risk' },
+] as const satisfies readonly MonitoringLoggingDesignCheckDefinition[];
+export type MonitoringLoggingDesignCheckId = (typeof MONITORING_LOGGING_DESIGN_CHECKS)[number]['id'];
+
 export interface MonitoringLoggingSpendMateriality {
   currencyCode: string;
   minorUnitScale: 0 | 1 | 2 | 3 | 4;
@@ -72,7 +124,10 @@ export interface MonitoringLoggingDesignCheck {
   title: string;
   explanation: string;
   evidence: MonitoringLoggingEvidenceReference[];
+  /** At most 25 examples. */
   affectedNodeIds: string[];
+  /** Total affected nodes, including those beyond `affectedNodeIds`. */
+  affectedNodeCount?: number;
   guidanceUrl?: string;
   fix?: { kind: 'review' | 'configuration' | 'retire-reminder'; description: string };
 }
@@ -192,11 +247,43 @@ export const MONITORING_LOGGING_SAVINGS_GATES = [
   'retention',
 ] as const;
 
+export type MonitoringLoggingSavingsGate = (typeof MONITORING_LOGGING_SAVINGS_GATES)[number];
+
+export const MONITORING_LOGGING_SAVING_KINDS = [
+  'table-plan',
+  'retention',
+  'commitment-tier',
+  'dedicated-cluster',
+  'duplicate-collection',
+  'collection-scope',
+  'sentinel-separation',
+] as const;
+export type MonitoringLoggingSavingKind = (typeof MONITORING_LOGGING_SAVING_KINDS)[number];
+
+const DATA_DEPENDENCY_GATES = ['alert-rules', 'security-detections', 'provider-insights', 'workbooks', 'query-usage'] as const;
+
+/**
+ * The wave each kind of saving joins and the gates it must list. A saving of a kind lists exactly these gates;
+ * pricing-only kinds have none.
+ */
+export const MONITORING_LOGGING_SAVING_RULES = {
+  'table-plan': { wave: 'contain-risk', gates: MONITORING_LOGGING_SAVINGS_GATES },
+  retention: { wave: 'contain-risk', gates: [...DATA_DEPENDENCY_GATES, 'retention'] },
+  'commitment-tier': { wave: 'contain-risk', gates: [] },
+  'dedicated-cluster': { wave: 'contain-risk', gates: [] },
+  'duplicate-collection': { wave: 'contain-risk', gates: [...DATA_DEPENDENCY_GATES, 'retention'] },
+  'collection-scope': { wave: 'collect-consistently', gates: DATA_DEPENDENCY_GATES },
+  'sentinel-separation': { wave: 'move-telemetry', gates: [...DATA_DEPENDENCY_GATES, 'retention'] },
+} as const satisfies Readonly<
+  Record<MonitoringLoggingSavingKind, { wave: MonitoringLoggingChangeWave; gates: readonly MonitoringLoggingSavingsGate[] }>
+>;
+
 export type MonitoringLoggingSaving = {
   id: string;
   workspaceId: string;
   title: string;
-  gates: { kind: (typeof MONITORING_LOGGING_SAVINGS_GATES)[number]; state: 'passed' | 'blocked' | 'unverified'; explanation?: string }[];
+  kind?: MonitoringLoggingSavingKind;
+  gates: { kind: MonitoringLoggingSavingsGate; state: 'passed' | 'blocked' | 'unverified'; explanation?: string }[];
   /** Points to another finding when it removes the same volume first. */
   preferredChangeId?: string;
 } & (
@@ -221,6 +308,6 @@ export type MonitoringLoggingWave = {
   rollback?: string;
   verifyOnNewerScan: boolean;
 } & (
-  | { kind: 'contain-risk' | 'collect-consistently' | 'move-telemetry' | 'consolidate-routing'; ruleDefinitionIds?: string[] }
+  | { kind: MonitoringLoggingChangeWave; ruleDefinitionIds?: string[] }
   | { kind: 'retirement-review'; retirementReviewAtUtc: string }
 );
