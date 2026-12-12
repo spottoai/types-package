@@ -321,6 +321,12 @@ export interface ConfigurationHistoryChangedSinceQuery {
   limit?: number;
   /** Request the compact scope overview when it covers the whole interval. */
   overview?: boolean;
+  /** List the resources first observed in the interval from the scan summaries instead of paging changes. */
+  firstObserved?: boolean;
+  /** With `firstObserved`: a case-insensitive match on resource ID or type. */
+  search?: string;
+  /** With `firstObserved`: one resource type, matched exactly without regard to case. */
+  resourceType?: string;
 }
 
 export interface ConfigurationHistoryChangedSinceItem {
@@ -337,11 +343,23 @@ export interface ConfigurationHistoryPageCoverage {
   complete: boolean;
   gapResourceCount: number;
   unsupportedTypeCount: number;
+  /** Changed-since, whole-scope readers only: resource types the latest scan could not read completely. */
+  gapTypes?: string[];
+  /** Changed-since, whole-scope readers only: the latest stored collection evidence for each supported resource type. */
+  resourceTypeCoverage?: ConfigurationHistoryResourceTypeCoverage;
   historyRestart?: {
     reason: 'cloud-account-replaced' | 'registration-replaced';
     /** Observation time of the first published baseline for the replacement. */
     observedAt: string;
   };
+}
+
+export interface ConfigurationHistoryResourceTypeCoverage {
+  fullyObserved: string[];
+  /** Incomplete collection with resource observation shards from the same scan. */
+  partiallyObserved: string[];
+  /** Incomplete collection without matching resource observation shards. */
+  unconfirmed: string[];
 }
 
 export interface ConfigurationHistoryChangedSinceResponse {
@@ -353,11 +371,35 @@ export interface ConfigurationHistoryChangedSinceResponse {
   nextCursor?: string;
   /** Present when the compact lookup supplies a scope-wide count and items page changes only. */
   overview?: ConfigurationHistoryActivityOverview;
+  /** With `firstObserved`, when the scan summaries cover the interval: `items` is empty and this pages the resources. */
+  firstObserved?: ConfigurationHistoryFirstObservedPage;
+}
+
+export interface ConfigurationHistoryFirstObservedItem {
+  providerScopeId: string;
+  resourceId: string;
+  resourceType: string;
+  observedAt: string;
+}
+
+export interface ConfigurationHistoryFirstObservedPage {
+  items: ConfigurationHistoryFirstObservedItem[];
+  /** Every first observation matching the request, across all pages. */
+  matchedCount: number;
+  /** Every match counted by resource type, largest first. */
+  types?: ConfigurationHistoryTypeCount[];
+}
+
+export interface ConfigurationHistoryTypeCount {
+  resourceType: string;
+  count: number;
 }
 
 export interface ConfigurationHistoryActivityOverview {
   firstObservedCount: number;
   firstObservedAt?: string;
+  /** The first observations by resource type, largest first. */
+  firstObservedTypes?: ConfigurationHistoryTypeCount[];
 }
 
 export type ConfigurationHistoryResponse<T> = T | ConfigurationHistoryNotEnabledResponse;
