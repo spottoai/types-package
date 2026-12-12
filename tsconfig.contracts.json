@@ -56,6 +56,7 @@
     "src/azure/recommendationWorkflow.contracts.spec.ts",
     "src/azure/subscriptions.contracts.spec.ts",
     "src/azure/resourceHealth.contracts.spec.ts",
+    "src/azure/slaAssessments.contracts.spec.ts",
     "src/azure/resourceOptimization.contracts.spec.ts",
     "src/azure/serviceRetirement.contracts.spec.ts",
     "src/azure/workManagement.contracts.spec.ts",

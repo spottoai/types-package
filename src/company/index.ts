@@ -10,4 +10,6 @@ export * from './companyMeetings';
 export * from './companyNoteRevisions';
 export * from './companyContextHarvesting';
 export * from './estateOntology';
+export * from './availabilityModels';
+export * from './availabilityModelsValidation';
 export * from './spaces';

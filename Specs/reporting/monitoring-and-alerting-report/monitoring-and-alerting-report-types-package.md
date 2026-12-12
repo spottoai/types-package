@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Product and Platform
-Last updated: 2026-12-08
+Last updated: 2026-12-12
 Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
 
 The package defines version-one monitoring report evidence and the matching
@@ -377,6 +377,100 @@ let readers accept previous scans while Cloud Engine adopts the new fields.
   cannot check the reader's access.
 - The Reports catalogue id `monitoring-coverage` (`REPORT_PACK_REPORT_IDS`) requires the `monitoring_coverage` feature;
   its disabled failure code is `monitoring-coverage-disabled`.
+
+## Resource coverage, golden signals and priority proofs
+
+- `resourceCoverage` counts every eligible and excluded resource in the verified
+  inventory as confirmed route, unconfirmed route, no alert, unknown or
+  excluded. It also groups them by environment and, under the scan's policy,
+  by monitoring tier and resource criticality. Bounded resource rows carry the
+  exclusion reason, observed coverage reason, tier, criticality, custom-alert
+  match, availability check identity and one state per golden signal
+  (`latency`, `traffic`, `errors`, `saturation`): configured, missing,
+  unknown with its reason, or not applicable, with an optional reviewed
+  condition for a gap. Counts include rows omitted from the drill-down.
+  `resourceCoverageUnavailableReason` explains a missing assessment.
+  `policyRevision` and `scanPolicyRevision` bind the scan to the company policy
+  it applied.
+- `priorityProofs` (at most 500) are positive scan evidence that a tracked
+  priority is resolved. Each proof kind names the complete sources it requires,
+  such as inventory, metric rules, action groups and processing rules for a
+  configured metric route, or availability tests as well for an availability
+  check. `previousIds` carries unambiguous historical identities of the same
+  finding.
+- `MonitoringDeliveryReceiptInput` is the engineer-confirmed destination test.
+  The API stores `MonitoringDeliveryReceipt` with the action group, scope,
+  recording time and recorder; a client cannot supply those fields.
+  `MonitoringPriorityVerification` reports verified, still found or could not
+  verify, bound to the observing run. `MonitoringActionGroupsResponse` lists
+  live action groups for the destination picker.
+
+## Monitoring policy
+
+`MonitoringPolicyConfiguration` is the company's revisioned Monitoring Policy:
+environment weights, tier, criticality and custom-alert tags, approved windows
+and logging design answers. Every key is optional and the validators reject
+unknown keys, so readers must deploy before writers save a new key.
+`MonitoringPolicyResponse` adds the storage revision for conditional updates
+and the scan-applied `scanPolicyRevision`.
+
+- **Approved windows.** `MonitoringPolicyConfigurationInput` accepts
+  `MonitoringApprovedWindowInput`: identity, scope (subscription, workload,
+  resource group or tag within one provider scope), a one-time or weekly
+  schedule, IANA time zone, purpose (maintenance, deployment or test),
+  expected activity and the severities that still page. The stored and
+  returned `MonitoringApprovedWindow` adds `approval` with the approving user
+  and time, which the API stamps on an authorized edit. The input validator
+  rejects an approval and the stored validator requires one. A policy holds at
+  most 32 windows.
+- **Logging design.** `MonitoringLoggingDesignPolicy` holds the explicitly
+  answered design choices: allowed geographies, regional co-location,
+  production separation, security destination, access mode, naming
+  convention, minimum production retention and spend materiality thresholds
+  in minor currency units.
+
+## Logging design sections
+
+The workspace architecture accepts optional logging design sections:
+`designChecks`, `designScore`, `regions`, `routes`, `blueprint`,
+`duplicateCollection`, `spend`, `savings` and `waves`. Checks belong to one
+of eleven groups and are pass, fail, review or unknown, each citing typed
+evidence sources. A score with any unknown check is provisional, and a range
+collapses to one value only when it is not provisional. A saving carries an
+estimated amount only when every listed gate (target plan, alert rules,
+security detections, provider insights, workbooks, query usage and retention)
+has passed. Readers that predate these sections reject a report that contains
+them.
+
+## Alert investigation
+
+The contracts in `alertInvestigation.ts` support the
+[alert investigation](../../../../core/specs/monitoring/alert-investigation/alert-investigation.md)
+feature. No producer or reader uses them yet.
+
+- **Start and execution.** `AlertInvestigationStartRequest` names the scope
+  and an opaque alert instance identifier. The queue message
+  (`AlertInvestigationJobRequested`) carries only the company and run. The
+  protected `AlertInvestigationExecution` adds the trigger (`portal`,
+  `ask-spotto` or `mcp`), admitting user, authority revision, expiry,
+  capability grants with their scope and access, and read, row, byte, model
+  call and elapsed-time limits. A start response returns a new run or the
+  existing run's identity and stage, never its evidence.
+- **Timeline.** `AlertTimeline` reports coverage per source (alert history,
+  activity, configuration history, GitHub Actions, Azure Pipelines, resource
+  and service health, relationships graph, approved windows and Monitoring
+  Context) as complete, partial, unavailable, not connected or not entitled.
+  An actor is observed, not recorded or withheld with its access requirements.
+  Change, difference and deployment entries cite at least one evidence item. A
+  deployment run carries its actor, outcome, start and finish. A run is exact
+  only when its binding evidence is among the entry's evidence.
+- **Result.** The stored result has exactly one verdict (actionable incident,
+  expected activity, platform issue, noisy rule or inconclusive) and binds
+  every claim to the access its evidence requires. The projected result cites
+  only evidence present in it. When the verdict is withheld it carries a
+  `restrictedConclusion` naming the missing access requirements.
+  `AlertInvestigationFeedback` records the engineer's confirmation or
+  correction separately from the result.
 
 ## Publication and compatibility
 

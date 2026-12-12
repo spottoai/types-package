@@ -1,3 +1,5 @@
+import type { SlaAvailabilitySummary } from './slaAssessments';
+
 export type RelationshipSnapshotNodeKind = 'subscription' | 'resourceGroup' | 'resource' | 'location' | 'availabilityZone' | 'managementGroup';
 
 export type RelationshipSnapshotEdgeKind = 'contains' | 'depends_on';
@@ -27,7 +29,15 @@ export interface RelationshipSnapshotNode {
   kind: RelationshipSnapshotNodeKind;
   data: RelationshipSnapshotNodeData;
   cost?: RelationshipSnapshotCostOverlay;
+  /** The resource's SLA assessment summary, set by the graph stage from `sla-assessments.json`; absent when not assessed. */
+  availability?: SlaAvailabilitySummary;
 }
+
+/**
+ * Whether a dependency carries the source's runtime availability. Composites count `runtime` dependencies by default;
+ * `management` (deployment, monitoring, backup) dependencies only when the user includes them.
+ */
+export type RelationshipSnapshotAvailabilityImpactType = 'runtime' | 'management' | 'none';
 
 export interface RelationshipSnapshotEdgeEvidence {
   method: string;
@@ -48,6 +58,11 @@ export interface RelationshipSnapshotEdge {
     type: 'full' | 'partial' | 'indirect' | 'none';
     weight?: number;
     category?: string;
+    description?: string;
+  };
+  /** Declared per relationship mapping beside `costImpact`; absent when the mapping has not been reviewed. */
+  availabilityImpact?: {
+    type: RelationshipSnapshotAvailabilityImpactType;
     description?: string;
   };
 }
@@ -94,14 +109,7 @@ export type RelationshipGraphArtifactPath = string;
 
 export type RelationshipSubgraphScopeType = 'overview' | 'subscription' | 'resourceGroup' | 'resource' | 'network';
 
-export type RelationshipSubgraphViewMode =
-  | 'architectural'
-  | 'network'
-  | 'security'
-  | 'cost'
-  | 'relationships'
-  | 'resource-detail'
-  | 'overview';
+export type RelationshipSubgraphViewMode = 'architectural' | 'network' | 'security' | 'cost' | 'relationships' | 'resource-detail' | 'overview';
 
 export interface RelationshipGraphPartitionThresholds {
   nodes: number;

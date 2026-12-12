@@ -21,6 +21,7 @@ not establish workflow implementation or deployment.
 | Microsoft 365 activity history      | [Daily sign-in, report, person and quantity observations](licensing/license-inventory/license-inventory-types-package.md#activity-history)                            |
 | Microsoft 365 application directory | [Anonymous application names, observed coverage and distinct account windows](licensing/license-inventory/license-inventory-types-package.md#application-directory)   |
 | Patch management evidence           | [Nullable counters, count provenance and reader-first compatibility](security/patch-management-evidence/patch-management-evidence-types-package.md)                   |
+| Availability SLA                    | [SLA assessments, graph availability fields and availability models](protection/availability-sla/availability-sla-types-package.md)                                   |
 | Backup posture                      | [Distinct per-kind backup job history](protection/backup-posture/backup-posture-types-package.md)                                                                     |
 
 - [Reporting access](reporting/reporting-access/reporting-access-types-package.md)

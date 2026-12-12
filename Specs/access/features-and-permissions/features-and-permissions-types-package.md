@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Platform
-Last updated: 2026-10-29
+Last updated: 2026-12-12
 Core feature: [Features and permissions](../../../../core/specs/access/authorization/features-and-permissions/features-and-permissions.md)
 
 ## Scope and implementation state
@@ -55,6 +55,26 @@ may expose the template reference; ordinary bootstrap does not.
 `PortalFeaturePresentationSource` carries the shared evaluator's internal winner
 identity/reference and is not an ordinary bootstrap payload.
 
+## Hierarchy map
+
+`hierarchy.ts` exports the query and response for the administration read that
+shows how selected feature sets resolve across a company branch. The response
+lists visible companies depth first from the requested company, each with its
+parent and depth. A company where the caller cannot view feature sets keeps its
+row with `featureSetsVisible: false` and no results.
+
+Each result cell carries the company-user result and, only when it differs, the
+delegated-administrator result. A result reuses the evaluator's entitlement state,
+deciding company and restriction provenance; the deciding company can be an
+ancestor above the requested company that the response does not list. Overrides
+for the selected sets state their audience and, when an ancestor restriction
+makes them ineffective, the blocking company and audience. Override counts cover
+every customer-managed set so a picker can show them without selecting them.
+
+These DTOs carry evaluated results; consumers display them and never re-derive
+inheritance. The API owns the endpoint, the accepted number of keys,
+authorization and evaluation.
+
 ## Audit compatibility and consumer adoption
 
 Existing `PortalFeatureSetAuditAction`, `PortalFeatureSetAuditEvent` and
@@ -79,7 +99,8 @@ source change. No API/UI feature is claimed implemented by publishing the types.
 
 - `npm run typecheck:contracts` compiles positive and negative fixtures in
   `tests/promotionTemplates.contracts.spec.ts`, including old request/event/page
-  compatibility, strict writes, audit targets, snapshots and public response keys.
+  compatibility, strict writes, audit targets, snapshots and public response keys,
+  and the hierarchy-map fixtures in `src/features-and-permissions/access.contracts.spec.ts`.
 - `npm run build` emits declarations and CommonJS/ESM artifacts.
 - `npm run check:packed-exports` compiles the installed root declarations from
   ESM and CommonJS promotion consumer fixtures; `npm test` includes this check.

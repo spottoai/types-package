@@ -55,6 +55,8 @@ export * from './azure/portalArtifacts';
 export * from './azure/dataProtection';
 export * from './azure/resilienceFacts';
 export * from './azure/resilienceFactsValidation';
+export * from './azure/slaAssessments';
+export * from './azure/slaAssessmentsValidation';
 export * from './azure/prices';
 export * from './azure/relationships';
 export * from './azure/recommendations';
