@@ -1,4 +1,13 @@
 import { hasExactlyKeys, isBoundedPlainText, isPlainRecord, isReportEntityId } from '../shared/reportingIds';
+import {
+  isMonitoringApprovedWindow,
+  isMonitoringApprovedWindowInput,
+  MONITORING_APPROVED_WINDOW_LIMIT,
+  type MonitoringApprovedWindow,
+  type MonitoringApprovedWindowInput,
+} from './approvedWindows';
+import type { MonitoringLoggingDesignPolicy } from './loggingDesign';
+import { isMonitoringLoggingDesignPolicy } from './loggingDesignValidation';
 
 export interface MonitoringPolicyTag {
   source: 'azure' | 'spotto';
@@ -26,7 +35,14 @@ export interface MonitoringPolicyConfiguration {
   monitoringTierTag?: MonitoringPolicyTierTag;
   resourceCriticalityTag?: MonitoringPolicyCriticalityTag;
   customAlertTag?: MonitoringPolicyTag & { value: string };
+  approvedWindows?: MonitoringApprovedWindow[];
+  loggingDesign?: MonitoringLoggingDesignPolicy;
 }
+
+/** Write shape. The approval fields are intentionally present only in the stored and returned configuration. */
+export type MonitoringPolicyConfigurationInput = Omit<MonitoringPolicyConfiguration, 'approvedWindows'> & {
+  approvedWindows?: MonitoringApprovedWindowInput[];
+};
 
 export interface MonitoringPolicyResponse {
   companyId: string;
@@ -60,8 +76,18 @@ function isTagMapping(value: unknown, allowed: readonly string[]): boolean {
   );
 }
 
-export function isMonitoringPolicyConfiguration(value: unknown): value is MonitoringPolicyConfiguration {
-  if (!isPlainRecord(value) || !hasExactlyKeys(value, [], ['environmentWeights', 'monitoringTierTag', 'customAlertTag', 'resourceCriticalityTag']))
+function isMonitoringPolicyConfigurationWithWindows(
+  value: unknown,
+  validateWindow: (value: unknown) => value is MonitoringApprovedWindowInput
+): boolean {
+  if (
+    !isPlainRecord(value) ||
+    !hasExactlyKeys(
+      value,
+      [],
+      ['environmentWeights', 'monitoringTierTag', 'customAlertTag', 'resourceCriticalityTag', 'approvedWindows', 'loggingDesign']
+    )
+  )
     return false;
   const { environmentWeights, monitoringTierTag, customAlertTag, resourceCriticalityTag } = value;
   if (
@@ -77,6 +103,16 @@ export function isMonitoringPolicyConfiguration(value: unknown): value is Monito
     return false;
   if (monitoringTierTag !== undefined && !isTagMapping(monitoringTierTag, ['24x7', '8x5', 'non-monitored'])) return false;
   if (resourceCriticalityTag !== undefined && !isTagMapping(resourceCriticalityTag, ['critical', 'non-critical'])) return false;
+  const { approvedWindows, loggingDesign } = value;
+  if (loggingDesign !== undefined && !isMonitoringLoggingDesignPolicy(loggingDesign)) return false;
+  if (
+    approvedWindows !== undefined &&
+    (!Array.isArray(approvedWindows) ||
+      approvedWindows.length > MONITORING_APPROVED_WINDOW_LIMIT ||
+      !approvedWindows.every(validateWindow) ||
+      new Set(approvedWindows.map(window => window.id)).size !== approvedWindows.length)
+  )
+    return false;
   return (
     customAlertTag === undefined ||
     (isPlainRecord(customAlertTag) &&
@@ -84,6 +120,14 @@ export function isMonitoringPolicyConfiguration(value: unknown): value is Monito
       isTag(customAlertTag) &&
       isBoundedPlainText(customAlertTag.value, 256))
   );
+}
+
+export function isMonitoringPolicyConfiguration(value: unknown): value is MonitoringPolicyConfiguration {
+  return isMonitoringPolicyConfigurationWithWindows(value, isMonitoringApprovedWindow);
+}
+
+export function isMonitoringPolicyConfigurationInput(value: unknown): value is MonitoringPolicyConfigurationInput {
+  return isMonitoringPolicyConfigurationWithWindows(value, isMonitoringApprovedWindowInput);
 }
 
 export function isMonitoringPolicyResponse(value: unknown): value is MonitoringPolicyResponse {

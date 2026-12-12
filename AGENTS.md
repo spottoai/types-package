@@ -45,3 +45,7 @@ semantics and affected consumers when a pure helper crosses the contract boundar
 
 - `../core/skills/coding-standards/SKILL.md`
 - `../core/skills/spec-workflow/SKILL.md`
+
+## Naming
+
+- Do not add version suffixes such as `V1`, `V2`, `-v1` or `_v2` to new types, interfaces, classes, functions, files, contract keys or template keys unless the user explicitly asks for one. Evolve contracts additively with optional properties under the same name. Reserve a version marker for a genuinely breaking redesign that must coexist with the old shape, and agree it first. Existing suffixed names are not a pattern to copy.

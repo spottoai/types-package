@@ -1,6 +1,17 @@
 import type { ArtifactGeneration } from '../../common/artifactGeneration';
 import type { ReportBoundedRows } from '../../common/boundedRows';
 import type { ProviderName, ProviderScope } from '../../common/provider';
+import type {
+  MonitoringLoggingBlueprint,
+  MonitoringLoggingDesignCheck,
+  MonitoringLoggingDesignScore,
+  MonitoringLoggingDuplicateCollection,
+  MonitoringLoggingRegion,
+  MonitoringLoggingRoute,
+  MonitoringLoggingSaving,
+  MonitoringLoggingSpend,
+  MonitoringLoggingWave,
+} from './loggingDesign';
 
 export const MONITORING_REPORT_SCHEMA_VERSION = 1 as const;
 
@@ -990,6 +1001,15 @@ export interface MonitoringReportWorkspaceArchitecture {
   workspaces: ReportBoundedRows<MonitoringReportWorkspaceArchitectureRow>;
   /** Workspace verification actions have a separate bound from the report's priorities. */
   actions: ReportBoundedRows<MonitoringReportAction>;
+  designChecks?: ReportBoundedRows<MonitoringLoggingDesignCheck>;
+  designScore?: MonitoringLoggingDesignScore;
+  regions?: ReportBoundedRows<MonitoringLoggingRegion>;
+  routes?: ReportBoundedRows<MonitoringLoggingRoute>;
+  blueprint?: MonitoringLoggingBlueprint;
+  duplicateCollection?: ReportBoundedRows<MonitoringLoggingDuplicateCollection>;
+  spend?: MonitoringLoggingSpend;
+  savings?: ReportBoundedRows<MonitoringLoggingSaving>;
+  waves?: MonitoringLoggingWave[];
 }
 
 export interface MonitoringReportWorkspaceArchitectureRow {

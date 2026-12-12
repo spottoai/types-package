@@ -37,4 +37,5 @@ Defines the architecture of the shared TypeScript interfaces package used across
 
 ## Integration boundaries & invariants
 - Breaking changes require coordination with all consuming repos.
-- Keep index exports stable and versioned appropriately.
+- Keep index exports stable. The package version carries versioning; type and key names do not.
+- Do not add version suffixes such as `V1`, `V2`, `-v1` or `_v2` to new types, interfaces, classes, functions, files, contract keys or template keys unless the user explicitly asks for one. Evolve contracts additively with optional properties under the same name. Reserve a version marker for a genuinely breaking redesign that must coexist with the old shape, and agree it first. Existing suffixed names are not a pattern to copy.

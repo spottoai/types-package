@@ -13,6 +13,7 @@ export const COMPANY_NOTE_CONTEXT_CATEGORIES = [
   'licenses',
   'performance',
   'reliability',
+  'monitoring',
   'roadmap',
 ] as const;
 export const COMPANY_NOTE_CONTEXT_CATEGORY_ORDER = COMPANY_NOTE_CONTEXT_CATEGORIES;
@@ -27,6 +28,7 @@ export const COMPANY_NOTE_CONTEXT_TEMPLATE_KEYS = [
   'licenses-v1',
   'performance-v1',
   'reliability-v1',
+  'monitoring',
   'roadmap-v1',
 ] as const;
 export const COMPANY_NOTE_TEMPLATE_KEYS = [COMPANY_NOTE_MEETING_TEMPLATE_KEY, ...COMPANY_NOTE_CONTEXT_TEMPLATE_KEYS] as const;

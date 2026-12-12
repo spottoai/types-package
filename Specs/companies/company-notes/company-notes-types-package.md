@@ -12,7 +12,9 @@ Core feature: [Company Notes](../../../../core/specs/companies/company-notes/com
 and structured note contracts. The fixed context registry includes `licenses`
 with template key `licenses-v1`, immediately after `finops`. It represents shared
 company licensing context for Microsoft 365 and Azure Hybrid Benefit alongside
-FinOps. Existing categories, template keys and note schema version remain unchanged.
+FinOps. The Monitoring Context category and template key are both `monitoring`,
+immediately after `reliability`. Existing category and template keys and the
+note schema version remain unchanged.
 Question definitions, display labels, page shortcuts and evidence selection belong
 to API/UI consumers; these contracts do not register those behaviors.
 

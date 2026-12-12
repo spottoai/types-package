@@ -42,6 +42,270 @@ function publicProjection(report = fixture.report) {
   return { schemaVersion: 1, companyId, window, results: [{ state: 'available', scope, artifactGeneration, report }] };
 }
 
+test('Monitoring Context has its own unsuffixed template after Reliability', () => {
+  for (const contracts of [cjs, esm]) {
+    assert.equal(contracts.COMPANY_NOTE_CONTEXT_CATEGORY_ORDER.length, 10);
+    const reliability = contracts.COMPANY_NOTE_CONTEXT_CATEGORY_ORDER.indexOf('reliability');
+    assert.equal(contracts.COMPANY_NOTE_CONTEXT_CATEGORY_ORDER[reliability + 1], 'monitoring');
+    assert.ok(contracts.COMPANY_NOTE_CONTEXT_TEMPLATE_KEYS.includes('monitoring'));
+    assert.ok(!contracts.COMPANY_NOTE_CONTEXT_TEMPLATE_KEYS.includes('monitoring-v1'));
+  }
+});
+
+test('approved monitoring windows distinguish policy writes from server-recorded approval', () => {
+  const proposedWindow = {
+    id: 'deployment-window',
+    scope: { kind: 'subscription', providerScopeId: scope.providerScopeId },
+    purpose: 'deployment',
+    schedule: { kind: 'weekly', daysOfWeek: [1, 3], localStartTime: '23:00', firstDate: '2026-12-01', durationMinutes: 90 },
+    timeZone: 'Pacific/Auckland',
+    expectedActivity: 'Restart the deployment slots.',
+    stillPagingSeverities: ['sev0', 'sev1'],
+  };
+  const approvedWindow = { ...proposedWindow, approval: { approvedByUserId: 'user-1', approvedAtUtc: '2026-11-29T23:30:00.000Z' } };
+  for (const contracts of [cjs, esm]) {
+    assert.equal(contracts.isMonitoringPolicyConfigurationInput({ approvedWindows: [proposedWindow] }), true);
+    assert.equal(contracts.isMonitoringPolicyConfigurationInput({ approvedWindows: [approvedWindow] }), false);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ approvedWindows: [approvedWindow] }), true);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ approvedWindows: [proposedWindow] }), false);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ approvedWindows: [approvedWindow, approvedWindow] }), false);
+    assert.equal(contracts.isMonitoringApprovedWindow({ ...approvedWindow, stillPagingSeverities: ['unknown'] }), false);
+    assert.equal(contracts.isMonitoringApprovedWindow({ ...approvedWindow, timeZone: 'West Mars' }), false);
+    assert.equal(
+      contracts.isMonitoringApprovedWindowInput({
+        ...proposedWindow,
+        schedule: {
+          kind: 'one-time',
+          fromInclusive: '2026-12-01T00:00:00.000Z',
+          throughExclusive: '2026-12-01T01:00:00.000Z',
+        },
+      }),
+      true
+    );
+  }
+});
+
+test('logging design and spend keep unread evidence, estimated savings and retirement reminders distinct', () => {
+  const counts = { pass: 1, fail: 0, review: 0, unknown: 1 };
+  const duplicate = {
+    id: 'overlapping-logs',
+    sourceNodeId: 'application',
+    destinationNodeIds: ['ops-logs', 'legacy-logs'],
+    category: 'AppTraces',
+    state: 'observed-overlap',
+    evidence: [{ source: 'workspace-query', id: 'daily-aggregate' }],
+  };
+  const warehouse = {
+    coverage: { applicationInsights: 'complete', diagnosticSettings: 'complete', machineAssociations: 'not-collected', heartbeat: 'not-collected' },
+    unresolvedRouteCount: 0,
+    workspaces: rows(),
+    actions: rows(),
+    designScore: { counts, groups: [{ group: 'collection', weight: 100, counts }], bounds: { minimum: 50, maximum: 100 }, provisional: true },
+    duplicateCollection: rows(duplicate),
+    spend: { evidenceLevel: 'billing-only', queryCoverage: 'permission-denied' },
+    waves: [
+      {
+        kind: 'retirement-review',
+        title: 'Review the old logging destination',
+        findingIds: ['overlapping-logs'],
+        risk: 'low',
+        verifyOnNewerScan: false,
+        retirementReviewAtUtc: '2027-01-15T00:00:00.000Z',
+      },
+    ],
+  };
+  for (const contracts of [cjs, esm]) {
+    const accepts = workspaceArchitecture => contracts.isMonitoringReportEvidence(withReport({ workspaceArchitecture }));
+    assert.equal(accepts(warehouse), true);
+    assert.equal(accepts({ ...warehouse, designScore: { ...warehouse.designScore, provisional: false } }), false);
+    assert.equal(accepts({ ...warehouse, duplicateCollection: rows({ ...duplicate, billableDuplicateGB: 8 }) }), false);
+    assert.equal(
+      accepts({
+        ...warehouse,
+        duplicateCollection: rows({ ...duplicate, state: 'confirmed-copy', confirmation: 'matching-records', billableDuplicateGB: 8 }),
+      }),
+      true
+    );
+    assert.equal(accepts({ ...warehouse, spend: { ...warehouse.spend, breakdown: { window } } }), false);
+    assert.equal(accepts({ ...warehouse, waves: [{ ...warehouse.waves[0], ruleDefinitionIds: ['delete-workspace'] }] }), false);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ loggingDesign: { allowedGeographies: ['Australia'], separateProduction: true } }), true);
+    assert.equal(contracts.isMonitoringPolicyConfiguration({ loggingDesign: { allowedGeographies: [] } }), false);
+  }
+});
+
+test('alert investigation results reject unknown evidence and require derived claim permissions', () => {
+  const accountScope = { kind: 'provider-scope', scope };
+  const request = { scope, alertInstanceId: 'alert-one' };
+  const job = { companyId, runId: 'investigation-one' };
+  const access = { kind: 'restricted', requirementIds: ['change-monitoring-view'] };
+  const grant = { scope: accountScope, capability: 'changes.window', access };
+  const execution = {
+    ...request,
+    ...job,
+    trigger: 'portal',
+    admittedByUserId: 'operator-one',
+    authorityRevision: 'authorized-revision',
+    admittedAtUtc: '2026-12-08T09:00:00.000Z',
+    expiresAtUtc: '2026-12-08T09:10:00.000Z',
+    grants: [grant],
+    limits: { maxReads: 20, maxRows: 80, maxBytes: 65536, maxModelCalls: 5, maxElapsedMs: 480000 },
+  };
+  const timeline = {
+    ...request,
+    window,
+    alert: {
+      id: request.alertInstanceId,
+      ruleName: 'Availability',
+      target: { kind: 'subscription', id: 'scope-one', label: 'Production' },
+      severity: 'sev1',
+      startedAtUtc: '2026-12-08T09:00:00.000Z',
+      condition: 'fired',
+      response: 'new',
+      statefulness: 'stateful',
+    },
+    coverage: [{ source: 'github-actions', state: 'not-connected', reasonCode: 'no-integration', requestedWindow: window }],
+    entries: rows(),
+  };
+  const evidence = {
+    id: 'change-summary',
+    ...grant,
+    sourceId: 'activity-one',
+    version: { kind: 'generation', id: 'activity-scan' },
+    locator: 'verified-change',
+    observation: { kind: 'window', window },
+  };
+  const claim = {
+    id: 'verdict',
+    kind: 'verdict',
+    verdict: 'actionable-incident',
+    summary: 'Fresh activity and impact require review.',
+    evidenceIds: [evidence.id],
+    access,
+  };
+  const result = {
+    ...job,
+    revision: 'result-one',
+    completedAtUtc: '2026-12-08T09:05:00.000Z',
+    timeline,
+    evidence: [evidence],
+    claims: [claim],
+  };
+  const change = {
+    id: 'change-one',
+    kind: 'management-change',
+    relation: 'target',
+    title: 'Configuration changed',
+    occurredAtUtc: '2026-12-08T08:57:00.000Z',
+    attribution: { actor: { state: 'observed', kind: 'user', label: 'On-call engineer' } },
+    evidenceIds: [evidence.id],
+  };
+  const withEntries = (...entries) => ({
+    ...timeline,
+    coverage: [
+      ...timeline.coverage,
+      { source: 'relationships-graph', state: 'unavailable', reasonCode: 'graph-unavailable', requestedWindow: window },
+    ],
+    entries: rows(...entries),
+  });
+  const deploymentEvidence = { ...evidence, id: 'workflow-event', capability: 'deployments.window' };
+  const run = {
+    integration: 'github-actions',
+    repositoryId: 'repo-one',
+    workflowId: 'deploy',
+    runId: '42',
+    attempt: 2,
+    actor: { state: 'not-recorded' },
+    outcome: 'failed',
+    startedAtUtc: '2026-12-08T08:55:00.000Z',
+    finishedAtUtc: '2026-12-08T08:59:00.000Z',
+  };
+  const deployment = {
+    id: 'deployment-one',
+    kind: 'deployment-run',
+    relation: 'target',
+    title: 'Deployment attempt failed',
+    occurredAtUtc: run.startedAtUtc,
+    evidenceIds: [deploymentEvidence.id],
+    run,
+  };
+  const diff = {
+    id: 'diff-one',
+    kind: 'configuration-diff',
+    relation: 'target',
+    title: 'Scale settings changed',
+    observedChangeInterval: { afterExclusive: run.startedAtUtc, throughInclusive: run.finishedAtUtc },
+    evidenceIds: [evidence.id, deploymentEvidence.id],
+    attribution: { deploymentRun: { state: 'exact', run, evidenceIds: [deploymentEvidence.id] } },
+  };
+  const restrictedConclusion = { accessRequired: true, requirementIds: ['change-monitoring-view'] };
+  const { access: _privateAccess, ...visibleEvidence } = evidence;
+  const safeChange = { ...change, attribution: { actor: { state: 'withheld', ...restrictedConclusion } } };
+  for (const contracts of [cjs, esm]) {
+    assert.equal(contracts.isAlertInvestigationJobRequested(job), true);
+    assert.equal(contracts.isAlertInvestigationJobRequested(execution), false);
+    assert.equal(contracts.isAlertInvestigationExecution(execution), true);
+    assert.equal(contracts.isAlertInvestigationExecution({ ...execution, trigger: 'webhook' }), false);
+    assert.equal(contracts.isAlertInvestigationStoredResult(result), true);
+    assert.equal(contracts.isAlertTimeline({ ...timeline, alert: { ...timeline.alert, response: 'closed', condition: 'resolved' } }), true);
+    assert.equal(contracts.isAlertInvestigationStoredResult({ ...result, claims: [{ ...claim, evidenceIds: ['unknown-evidence'] }] }), false);
+    assert.equal(contracts.isAlertInvestigationStoredResult({ ...result, claims: [{ ...claim, access: { kind: 'alert-scope' } }] }), false);
+    assert.equal(contracts.isAlertInvestigationResult(result), false);
+    assert.equal(contracts.isAlertInvestigationStoredResult({ ...result, claims: [] }), false);
+    assert.equal(contracts.isAlertInvestigationStoredResult({ ...result, timeline: withEntries(change) }), true);
+    assert.equal(contracts.isAlertInvestigationStoredResult({ ...result, timeline: withEntries({ ...change, evidenceIds: [] }) }), false);
+    assert.equal(
+      contracts.isAlertInvestigationStoredResult({ ...result, timeline: withEntries({ ...change, evidenceIds: ['unknown-evidence'] }) }),
+      false
+    );
+    const publicAccess = { kind: 'alert-scope' };
+    assert.equal(
+      contracts.isAlertInvestigationStoredResult({
+        ...result,
+        evidence: [{ ...evidence, access: publicAccess }],
+        claims: [{ ...claim, access: publicAccess }],
+        timeline: withEntries(change),
+      }),
+      false
+    );
+    assert.equal(
+      contracts.isAlertInvestigationStoredResult({
+        ...result,
+        evidence: [evidence, deploymentEvidence],
+        timeline: withEntries(change, diff, deployment),
+      }),
+      true
+    );
+    assert.equal(
+      contracts.isAlertInvestigationStoredResult({
+        ...result,
+        evidence: [evidence, deploymentEvidence],
+        timeline: withEntries({ ...diff, evidenceIds: [evidence.id] }),
+      }),
+      false
+    );
+    assert.equal(contracts.isAlertTimeline(withEntries({ ...deployment, run: { ...run, finishedAtUtc: '2026-12-08T08:54:00.000Z' } })), false);
+    assert.equal(contracts.isAlertTimeline(withEntries({ ...deployment, run: { ...run, actor: undefined } })), false);
+    assert.equal(contracts.isAlertTimeline(withEntries({ ...deployment, evidenceIds: [] })), false);
+    assert.equal(contracts.isAlertTimeline(withEntries({ ...diff, evidenceIds: [] })), false);
+    const withheldResult = { ...result, evidence: [], claims: [], restrictedConclusion };
+    assert.equal(contracts.isAlertInvestigationResult(withheldResult), true);
+    assert.equal(contracts.isAlertInvestigationResult({ ...withheldResult, restrictedConclusion: undefined }), false);
+    assert.equal(contracts.isAlertInvestigationResult({ ...withheldResult, restrictedConclusion: { accessRequired: true } }), false);
+    assert.equal(contracts.isAlertInvestigationResult({ ...withheldResult, evidence: [visibleEvidence] }), false);
+    assert.equal(contracts.isAlertInvestigationResult({ ...withheldResult, evidence: [visibleEvidence], timeline: withEntries(safeChange) }), true);
+    assert.equal(contracts.isAlertInvestigationResult({ ...withheldResult, timeline: withEntries(safeChange) }), false);
+    assert.equal(
+      contracts.isAlertTimeline(
+        withEntries({
+          ...safeChange,
+          attribution: { actor: { ...safeChange.attribution.actor, label: 'Hidden actor' } },
+        })
+      ),
+      false
+    );
+  }
+});
+
 test('inventory coverage preserves complete totals and admits only verified web test check identities', () => {
   const counts = { confirmedRoute: 1, unconfirmedRoute: 0, noAlert: 0, unknown: 0, excluded: 0 };
   const row = {
@@ -161,11 +425,15 @@ test('an availability proof requires the independently observed web-test source'
   const row = { actionId: 'e'.repeat(64), kind, sources: required };
   assert.equal(cjs.isMonitoringReportEvidence(withReport({ sources, priorityProofs: rows(row) })), true);
   assert.equal(
-    esm.isMonitoringReportEvidence(withReport({ sources: sources.filter(entry => entry.source !== 'availability-tests'), priorityProofs: rows(row) })),
+    esm.isMonitoringReportEvidence(
+      withReport({ sources: sources.filter(entry => entry.source !== 'availability-tests'), priorityProofs: rows(row) })
+    ),
     false
   );
   assert.equal(
-    cjs.isMonitoringReportEvidence(withReport({ sources, priorityProofs: rows({ ...row, sources: required.filter(source => source !== 'availability-tests') }) })),
+    cjs.isMonitoringReportEvidence(
+      withReport({ sources, priorityProofs: rows({ ...row, sources: required.filter(source => source !== 'availability-tests') }) })
+    ),
     false
   );
 });

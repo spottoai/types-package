@@ -11,6 +11,7 @@ export type CompanyContextSourceKind =
   | 'resource-note'
   | 'recommendation-discussion'
   | 'recommendation-investigation'
+  | 'alert-investigation'
   | 'decision-brief'
   | 'review-checklist'
   | 'ticket'
@@ -27,7 +28,7 @@ type CompanyContextDocumentLocator =
   | { kind: 'question'; questionId: string }
   | { kind: 'passage'; passageId: string; startCharacter?: number; endCharacter?: number };
 
-export type CompanyContextSourceLocator = CompanyContextDocumentLocator | { kind: 'case'; caseId: string };
+export type CompanyContextSourceLocator = CompanyContextDocumentLocator | { kind: 'case'; caseId: string } | { kind: 'claim'; claimId: string };
 
 export type CompanyContextSource = {
   companyId: string;
@@ -45,9 +46,14 @@ export type CompanyContextSource = {
       version: Extract<CompanyContextSourceVersion, { kind: 'revision' }>;
     }
   | {
+      kind: 'alert-investigation';
+      locator: Extract<CompanyContextSourceLocator, { kind: 'claim' }>;
+      version: Extract<CompanyContextSourceVersion, { kind: 'revision' }>;
+    }
+  | {
       kind: Exclude<
         CompanyContextSourceKind,
-        'company-note' | 'company-memory' | 'company-statement' | 'environment' | 'recommendation-investigation'
+        'company-note' | 'company-memory' | 'company-statement' | 'environment' | 'recommendation-investigation' | 'alert-investigation'
       >;
       locator: CompanyContextDocumentLocator;
       version: CompanyContextSourceVersion;

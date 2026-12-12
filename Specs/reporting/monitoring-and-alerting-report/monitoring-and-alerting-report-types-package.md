@@ -289,6 +289,29 @@ workspace recommendation. Optional workspace spend is billing-backed, scoped
 to its original resource window and currency, and excludes estimates. Reject
 dangling references and external topology bindings for architecture entries.
 
+The optional logging design projection carries bounded design checks, score
+bounds, region groups, per-hop routes, target layout, duplicate collection,
+spend, savings and planning waves. Query-backed breakdowns record access and
+coverage independently of billed spend. Observed overlap stays distinct from
+a confirmed copy. An estimate carries the applied materiality bands, source
+rates and dependency checks. A retirement review carries a review date.
+
+Monitoring Policy can carry optional logging design settings and approved
+windows. Each window binds a scope, schedule, time zone, expected activity and
+severities that still page. Policy inputs carry the window settings. The saved
+contract also carries the server-recorded approval.
+
+The [Alert Investigation](../../../../core/specs/monitoring/alert-investigation/alert-investigation.md)
+contracts bind the alert instance and authorized scope to the execution grant,
+timeline, pinned evidence and result. Queue requests carry only company and
+run identity. A stored result records source access requirements. The projected
+result carries only evidence cited by visible claims and timeline entries.
+Change, diff and deployment entries carry evidence references. Attribution
+distinguishes an unrecorded actor from an actor withheld pending named access
+requirements. A completed result has one verdict. A projected result can
+withhold the verdict with named access requirements. Company Context cites an
+authorized claim by result revision.
+
 ## Receiver, telemetry and processing rule details
 
 The optional detail blocks have their own coverage and generation. A read

@@ -28,6 +28,7 @@ import {
 } from './detailContracts';
 import { deriveMonitoringReportPosture, monitoringReportPostureBurden } from './posture';
 import { isMonitoringScanPolicyRevision } from './policy';
+import { hasValidMonitoringLoggingDesignSections, MONITORING_LOGGING_DESIGN_SECTIONS } from './loggingDesignValidation';
 import {
   AWS_MONITORING_REPORT_CONFIGURATION_SOURCES,
   AWS_MONITORING_REPORT_POSTURE_POLICY,
@@ -1049,7 +1050,7 @@ function isCondition(value: unknown): value is MonitoringReportCondition {
   return validScope && (recommended === undefined || (isRuleSignal(recommended) && recommended.kind === SIGNAL_KIND_BY_FAMILY[family]));
 }
 
-function isOpenAlert(value: unknown): value is MonitoringReportOpenAlert {
+export function isMonitoringReportAlertInstance(value: unknown): value is MonitoringReportOpenAlert {
   return (
     hasShape(
       value,
@@ -1066,9 +1067,12 @@ function isOpenAlert(value: unknown): value is MonitoringReportOpenAlert {
     (value.lastChangedAtUtc === undefined || value.lastChangedAtUtc >= value.startedAtUtc) &&
     isOneOf(value.condition, ['fired', 'resolved', 'unknown']) &&
     isOneOf(value.response, ['new', 'acknowledged', 'closed', 'unknown']) &&
-    (value.condition === 'fired' || value.response === 'new' || value.response === 'acknowledged') &&
     isOneOf(value.statefulness, ['stateful', 'stateless', 'unknown'])
   );
+}
+
+function isOpenAlert(value: unknown): value is MonitoringReportOpenAlert {
+  return isMonitoringReportAlertInstance(value) && (value.condition === 'fired' || value.response === 'new' || value.response === 'acknowledged');
 }
 
 function isOpenAlerts(value: unknown, requestedWindow: MonitoringReportWindow, scanFallback = false): value is MonitoringReportOpenAlerts {
@@ -1700,7 +1704,7 @@ function isWorkspaceArchitectureRow(value: unknown): value is MonitoringReportWo
 function isWorkspaceArchitecture(value: unknown): value is MonitoringReportWorkspaceArchitecture {
   const keys = ['applicationInsights', 'diagnosticSettings', 'machineAssociations', 'heartbeat'] as const;
   return (
-    hasShape(value, ['coverage', 'unresolvedRouteCount', 'workspaces', 'actions']) &&
+    hasShape(value, ['coverage', 'unresolvedRouteCount', 'workspaces', 'actions'], MONITORING_LOGGING_DESIGN_SECTIONS) &&
     hasShape(value.coverage, keys) &&
     keys.every(key => isOneOf((value.coverage as JsonRecord)[key], ['complete', 'partial', 'stale', ...MONITORING_REPORT_UNOBSERVED_STATES])) &&
     isCount(value.unresolvedRouteCount) &&
@@ -1708,7 +1712,8 @@ function isWorkspaceArchitecture(value: unknown): value is MonitoringReportWorks
     isUnique(value.actions.rows, row => row.id) &&
     value.actions.rows.every(row => row.kind === 'verify' && row.findingId === undefined) &&
     isRows(value.workspaces, LIMITS.architectureWorkspaces, isWorkspaceArchitectureRow) &&
-    isUnique(value.workspaces.rows, row => row.workspace.id)
+    isUnique(value.workspaces.rows, row => row.workspace.id) &&
+    hasValidMonitoringLoggingDesignSections(value)
   );
 }
 
