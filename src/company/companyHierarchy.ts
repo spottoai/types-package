@@ -1,3 +1,4 @@
+import type { ProviderName } from '../common/provider';
 import type { Company } from './company';
 
 export type CompanyClassification = 'customer' | 'container';
@@ -79,4 +80,34 @@ export interface CompanyHierarchyRebuildViolation {
   companyId?: string;
   relatedCompanyId?: string;
   message: string;
+}
+
+/** Most companies one cloud summary request may name. */
+export const COMPANY_HIERARCHY_CLOUD_SUMMARY_MAX_COMPANY_IDS = 500;
+
+/** A cloud provider a company has at least one cloud account for. */
+export type CompanyHierarchyCloudProvider = `${ProviderName}`;
+
+/**
+ * Body of `POST /companies/{companyId}/hierarchy/cloud-summary`: which providers each named company has cloud accounts
+ * for. Every company must be in the caller's visible hierarchy for the path company; one outside it rejects the request.
+ * One to {@link COMPANY_HIERARCHY_CLOUD_SUMMARY_MAX_COMPANY_IDS} unique ids.
+ */
+export interface CompanyHierarchyCloudSummaryRequest {
+  companyIds: string[];
+}
+
+/**
+ * One company's answer. `fulfilled` lists the providers it has cloud accounts for, once each, Azure before AWS; an empty
+ * list means none. Accounts for other providers are not reported. `forbidden` means the caller may see the company in the
+ * hierarchy but not its cloud accounts, and says nothing else about it. `failed` means its accounts could not be read.
+ */
+export type CompanyHierarchyCloudSummaryItem =
+  | { companyId: string; status: 'fulfilled'; providers: CompanyHierarchyCloudProvider[] }
+  | { companyId: string; status: 'forbidden' }
+  | { companyId: string; status: 'failed' };
+
+/** One item per requested company, in request order. */
+export interface CompanyHierarchyCloudSummaryResponse {
+  items: CompanyHierarchyCloudSummaryItem[];
 }
