@@ -60,6 +60,12 @@ const isUnmetCondition = (value: unknown): boolean =>
   isOptionalArrayOf(value.actual, isFactValue) &&
   (value.missing === undefined || value.missing === true);
 
+const isUpgradePath = (value: unknown): boolean =>
+  isOfferReference(value) && isRecord(value) && Array.isArray(value.unmet) && value.unmet.every(isUnmetCondition);
+
+/** An absolute https URL with a host and no whitespace. */
+const isHttpsUrl = (value: unknown): boolean => isString(value) && /^https:\/\/[a-z0-9.-]+(?::\d+)?(?:[/?#]\S*)?$/i.test(value);
+
 const isRecoveryCommitment = (value: unknown): boolean =>
   isRecord(value) && isString(value.offerKey) && isString(value.metric) && isFiniteNumber(value.durationSeconds) && value.durationSeconds >= 0;
 
@@ -95,13 +101,11 @@ export const isSlaAssessment = (value: unknown): value is SlaAssessment =>
   isOptionalArrayOf(value.componentOffers, offer => isOfferReference(offer) && isRecord(offer) && isString(offer.component)) &&
   isOptionalArrayOf(value.uncoveredComponents, isString) &&
   isOptionalString(value.redundancySetId) &&
-  (value.upgradePath === undefined ||
-    (isOfferReference(value.upgradePath) &&
-      isRecord(value.upgradePath) &&
-      Array.isArray(value.upgradePath.unmet) &&
-      value.upgradePath.unmet.every(isUnmetCondition))) &&
+  (value.upgradePath === undefined || isUpgradePath(value.upgradePath)) &&
+  (value.ownUpgradePath === undefined || isUpgradePath(value.ownUpgradePath)) &&
   isOptionalArrayOf(value.recoveryCommitments, isRecoveryCommitment) &&
   isOptionalString(value.reason) &&
+  (value.reasonSource === undefined || isHttpsUrl(value.reasonSource)) &&
   isOptionalArrayOf(value.notes, isString);
 
 export const isSlaAvailabilitySummary = (value: unknown): value is SlaAvailabilitySummary =>

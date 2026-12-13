@@ -146,10 +146,18 @@ export interface SlaAssessment {
   uncoveredComponents?: string[];
   /** The redundancy set (in `SlaAssessmentsProjection.redundancySets`) the resource belongs to. */
   redundancySetId?: string;
+  /** The next higher offer; for `group-dependent`, the closest group offer. */
   upgradePath?: SlaUpgradePath;
+  /**
+   * Only on `group-dependent`: the next higher offer the resource can earn on its own, without the other members of its
+   * redundancy set (for example Premium SSD for a single VM). `upgradePath` stays the group offer.
+   */
+  ownUpgradePath?: SlaUpgradePath;
   recoveryCommitments?: SlaRecoveryCommitment[];
-  /** Why no percentage is claimed, or what decided the status. */
+  /** Why no percentage is claimed, or what decided the status. Plain prose, never a URL. */
   reason?: string;
+  /** An https link to the provider page that supports `reason`, shown as a source link. */
+  reasonSource?: string;
   notes?: string[];
 }
 

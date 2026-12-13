@@ -49,7 +49,18 @@ const projection = () => ({
   },
   assessments: [
     assessment(vm('vm-a')),
-    assessment(vm('vm-b')),
+    assessment(vm('vm-b'), {
+      percent: 99.5,
+      offerKey: 'virtual-machines/single/standard-ssd',
+      facts: [{ key: 'diskType', value: 'Standard SSD', source: { resourceId: vm('vm-b'), path: 'properties.storageProfile.osDisk' } }],
+      ownOffer: { offerKey: 'virtual-machines/single/standard-ssd', percent: 99.5, measureKind: 'time' },
+      ownUpgradePath: {
+        offerKey: 'virtual-machines/single/premium',
+        percent: 99.9,
+        measureKind: 'time',
+        unmet: [{ key: 'diskType', operator: 'in', value: ['Premium SSD'], actual: ['Standard SSD'] }],
+      },
+    }),
     {
       resourceId: storage,
       resourceType: 'microsoft.storage/storageaccounts',
@@ -71,6 +82,7 @@ const projection = () => ({
       percent: null,
       facts: [],
       reason: 'diskType: the OS disk is not collected.',
+      reasonSource: 'https://learn.microsoft.com/azure/virtual-machines/disks-types',
     },
   ],
   redundancySets: [{ id: 'zones:fixture', kind: 'zones', memberIds: [vm('vm-a'), vm('vm-b')], offerKey: 'virtual-machines/zones', percent: 99.99 }],
@@ -99,6 +111,10 @@ test('the projection rejects inconsistent or optimistic content', () => {
     'duplicate redundancy set': p => p.redundancySets.push({ ...p.redundancySets[0] }),
     'unknown operation': p => (p.assessments[2].operationOffers[0].operation = 'list'),
     'unknown operator': p => (p.assessments[0].upgradePath.unmet[0].operator = 'between'),
+    'own upgrade path without unmet conditions': p => delete p.assessments[1].ownUpgradePath.unmet,
+    'own upgrade path with an unknown measure kind': p => (p.assessments[1].ownUpgradePath.measureKind = 'calls'),
+    'reason source that is not https': p => (p.assessments[3].reasonSource = 'http://learn.microsoft.com/azure'),
+    'reason source that is not a URL': p => (p.assessments[3].reasonSource = 'Azure SLA document'),
     'missing catalogue hash': p => delete p.catalogue.documentSha256,
     'unknown measure kind': p => (p.assessments[0].measureKind = 'minutes'),
     'unknown offer measure kind': p => (p.assessments[0].ownOffer.measureKind = 'calls'),

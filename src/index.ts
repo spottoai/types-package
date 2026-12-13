@@ -83,6 +83,7 @@ export * from './reporting/monitoring/policy';
 export * from './reporting/monitoring/approvedWindows';
 export * from './reporting/monitoring/loggingDesign';
 export * from './reporting/monitoring/loggingDesignValidation';
+export * from './reporting/monitoring/loggingWaves';
 export * from './reporting/monitoring/alertInvestigation';
 export * from './reporting/monitoring/alertInvestigationValidation';
 export * from './reporting/monitoring/workflow';

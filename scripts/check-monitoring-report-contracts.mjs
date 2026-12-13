@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 
 import * as esm from '@spottoai/types-package';
 
@@ -1844,3 +1844,153 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     );
   });
 }
+
+describe('monitoring logging waves', () => {
+  const waveRows = (items) => ({ totalCount: items.length, omittedCount: 0, rows: items });
+  const check = (id, state, group) => ({ id, group, state, title: `Check ${id}`, explanation: 'Explanation.', evidence: [], affectedNodeIds: [] });
+  const GATES = ['target-plan', 'alert-rules', 'security-detections', 'provider-insights', 'workbooks', 'query-usage', 'retention'];
+  const DATA_GATES = ['alert-rules', 'security-detections', 'provider-insights', 'workbooks', 'query-usage'];
+  const pending = (id, kind, state, gates) => ({
+    id,
+    workspaceId: 'workspace-1',
+    title: `Saving ${id}`,
+    ...(kind ? { kind } : {}),
+    state,
+    gates: gates.map((gate) => ({ kind: gate, state: state === 'blocked' && gate === 'security-detections' ? 'blocked' : 'unverified' })),
+  });
+  const estimated = (id, maximumMinor) => ({
+    id,
+    workspaceId: 'workspace-1',
+    title: `Saving ${id}`,
+    kind: 'duplicate-collection',
+    gates: [...DATA_GATES, 'retention'].map((gate) => ({ kind: gate, state: 'passed' })),
+    state: 'estimated',
+    impact: 'medium',
+    materiality: {
+      currencyCode: 'AUD',
+      minorUnitScale: 2,
+      medium: { monthlyAmountMinor: 1000, sharePercent: 5 },
+      high: { monthlyAmountMinor: 5000, sharePercent: 10 },
+    },
+    observationWindow: { fromInclusive: '2026-11-01T00:00:00.000Z', throughExclusive: '2026-12-01T00:00:00.000Z' },
+    inputs: {
+      billableGB: 10,
+      rates: [{ provenance: 'retail', region: 'australiaeast', currencyCode: 'AUD', unitRate: '4.30', asOfUtc: '2026-12-01T00:00:00.000Z' }],
+    },
+    monthlyAmount: { minimumMinor: maximumMinor, maximumMinor, currencyCode: 'AUD', minorUnitScale: 2 },
+  });
+  // Shaped like a real scan: mostly reviews, one informational naming check, gated table plans.
+  const architecture = (overrides = {}) => ({
+    coverage: { applicationInsights: 'complete', diagnosticSettings: 'complete', machineAssociations: 'complete', heartbeat: 'complete' },
+    unresolvedRouteCount: 0,
+    workspaces: waveRows([]),
+    actions: waveRows([]),
+    designChecks: waveRows([
+      check('topology.workspace-count', 'review', 'topology'),
+      check('topology.auto-created-workspaces', 'pass', 'topology'),
+      check('data-location.geography', 'review', 'data-location'),
+      check('collection.policy-enforcement', 'review', 'collection'),
+      check('collection.duplicate-collection', 'unknown', 'collection'),
+      check('access.local-authentication', 'review', 'access'),
+      check('retention.retention-fit', 'fail', 'retention'),
+      check('alerting.action-group-sprawl', 'review', 'alerting'),
+      check('naming.convention', 'review', 'naming'),
+      check('custom.future-check', 'fail', 'operations'),
+    ]),
+    savings: waveRows([
+      pending('saving-table-plan', 'table-plan', 'needs-review', GATES),
+      pending('saving-blocked', 'table-plan', 'blocked', GATES),
+      pending('saving-commitment', 'commitment-tier', 'needs-review', []),
+      pending('saving-scope', 'collection-scope', 'needs-review', DATA_GATES),
+      pending('saving-unkinded', undefined, 'needs-review', GATES),
+    ]),
+    ...overrides,
+  });
+  const stale = [{ kind: 'move-telemetry', title: 'Old', findingIds: ['gone'], risk: 'low', verifyOnNewerScan: false }];
+
+  test('places failing and review checks by catalogue wave and live savings by kind, in wave order', () => {
+    for (const contracts of [esm, cjs]) {
+      const waves = contracts.deriveMonitoringLoggingWaves(architecture());
+      assert.deepEqual(
+        waves.map((wave) => [wave.kind, wave.findingIds]),
+        [
+          ['contain-risk', ['retention.retention-fit', 'access.local-authentication', 'saving-table-plan', 'saving-commitment']],
+          ['collect-consistently', ['collection.policy-enforcement', 'saving-scope']],
+          ['move-telemetry', ['topology.workspace-count', 'data-location.geography']],
+          ['consolidate-routing', ['alerting.action-group-sprawl']],
+        ]
+      );
+    }
+  });
+
+  test('fixes each wave title, risk and rollback, verifies on the next scan and invents no effort or cost', () => {
+    const waves = esm.deriveMonitoringLoggingWaves(architecture());
+    assert.deepEqual(
+      waves.map((wave) => [wave.title, wave.risk]),
+      [
+        ['Contain cost, data-loss and access risk', 'medium'],
+        ['Make collection consistent through policy', 'low'],
+        ['Move telemetry to its target destination', 'high'],
+        ['Consolidate alert routing', 'medium'],
+      ]
+    );
+    for (const wave of waves) {
+      assert.equal(wave.verifyOnNewerScan, true);
+      assert.ok(wave.rollback);
+      assert.equal('effortHours' in wave || 'costScenarios' in wave, false);
+      assert.doesNotMatch(`${wave.title} ${wave.rollback}`, /spotto/i);
+    }
+  });
+
+  test('orders estimated savings by value before savings still under review, and caps a wave at 25 findings', () => {
+    const [wave] = esm.deriveMonitoringLoggingWaves(
+      architecture({
+        designChecks: waveRows([]),
+        savings: waveRows([
+          pending('review-first', 'duplicate-collection', 'needs-review', [...DATA_GATES, 'retention']),
+          estimated('small', 900),
+          estimated('large', 12000),
+        ]),
+      })
+    );
+    assert.deepEqual(wave.findingIds, ['large', 'small', 'review-first']);
+    const many = Array.from({ length: 30 }, (_, index) => pending(`saving-${index}`, 'retention', 'needs-review', [...DATA_GATES, 'retention']));
+    const [capped] = esm.deriveMonitoringLoggingWaves(architecture({ designChecks: waveRows([]), savings: waveRows(many) }));
+    assert.equal(capped.findingIds.length, 25);
+    assert.equal(capped.findingIds[0], 'saving-0');
+  });
+
+  test('publishes no retirement review, because no evidence carries its date', () => {
+    const retiring = { ...check('topology.workspace-count', 'pass', 'topology'), fix: { kind: 'retire-reminder', description: 'Retire it.' } };
+    assert.deepEqual(esm.deriveMonitoringLoggingWaves(architecture({ designChecks: waveRows([retiring]), savings: waveRows([]) })), []);
+  });
+
+  test('replaces stored waves with valid derived ones, removes stale ones and leaves plain reports untouched', () => {
+    const result = esm.withMonitoringLoggingWaves({ workspaceArchitecture: architecture({ waves: stale }) });
+    assert.deepEqual(
+      result.workspaceArchitecture.waves.map((wave) => wave.kind),
+      ['contain-risk', 'collect-consistently', 'move-telemetry', 'consolidate-routing']
+    );
+    assert.equal(esm.hasValidMonitoringLoggingDesignSections(result.workspaceArchitecture), true);
+    const quiet = esm.withMonitoringLoggingWaves({
+      workspaceArchitecture: architecture({ designChecks: waveRows([]), savings: waveRows([]), waves: stale }),
+    });
+    assert.equal('waves' in quiet.workspaceArchitecture, false);
+    const plain = { workspaceArchitecture: { ...architecture(), designChecks: undefined, savings: undefined } };
+    assert.equal(esm.withMonitoringLoggingWaves(plain), plain);
+    const none = { workspaceArchitecture: undefined };
+    assert.equal(esm.withMonitoringLoggingWaves(none), none);
+  });
+
+  test('leaves waves out rather than failing the report when they would not validate, and tells the caller', () => {
+    const dropped = [];
+    const invalid = architecture({
+      designChecks: waveRows([check('retention.retention-fit', 'fail', 'retention')]),
+      savings: waveRows([pending('bad id!', 'retention', 'needs-review', [...DATA_GATES, 'retention'])]),
+    });
+    const result = cjs.withMonitoringLoggingWaves({ workspaceArchitecture: invalid }, (count) => dropped.push(count));
+    assert.equal('waves' in result.workspaceArchitecture, false);
+    assert.deepEqual(result.workspaceArchitecture.designChecks, invalid.designChecks);
+    assert.deepEqual(dropped, [1]);
+  });
+});
