@@ -215,7 +215,23 @@ export function toSlaAvailabilitySummary(assessment: SlaAssessment, redundancySe
   };
 }
 
-/** Downtime a monthly uptime percentage allows, in minutes over a 730-hour month. */
+/** Downtime a monthly uptime percentage allows, in minutes over a 730-hour month. Use only when {@link isTimeBasedSlaMeasure}. */
 export function slaAllowedDowntimeMinutesPerMonth(percent: number): number {
   return ((100 - percent) / 100) * SLA_HOURS_PER_MONTH * 60;
+}
+
+/** Measures counted in failed requests, transactions or deliveries, or in events rather than time. */
+const SLA_NOT_TIME_MEASURE =
+  /success|transaction|request|response|deliver|failover|mitigation|minutes|calls|token|operations|messages|starts|sign-in/i;
+/** Measures of the time a service is reachable or running. */
+const SLA_TIME_MEASURE = /connectivity|availability|uptime/i;
+
+/**
+ * Whether an offer's `measures` (the published contract's free-text description of what the SLA measures) is the share of
+ * time the service is available, so its percentage converts to allowed downtime. A share of failed requests or
+ * transactions (storage, Cosmos DB, Key Vault) says nothing about how long a service may be down: such offers, and any
+ * measure that is missing or not recognised as time-based, get no downtime figure.
+ */
+export function isTimeBasedSlaMeasure(measures: string | undefined): boolean {
+  return typeof measures === 'string' && !SLA_NOT_TIME_MEASURE.test(measures) && SLA_TIME_MEASURE.test(measures);
 }

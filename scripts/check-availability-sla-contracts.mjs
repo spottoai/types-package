@@ -9,6 +9,7 @@ import {
   isSlaAssessment,
   isSlaAssessmentsProjection,
   isSlaAvailabilitySummary,
+  isTimeBasedSlaMeasure,
   slaAllowedDowntimeMinutesPerMonth,
   toSlaAvailabilitySummary,
   validateAvailabilityModelInput,
@@ -134,6 +135,13 @@ test('allowed downtime uses a 730-hour month', () => {
   assert.equal(Math.round(slaAllowedDowntimeMinutesPerMonth(99.9) * 10) / 10, 43.8);
   assert.equal(slaAllowedDowntimeMinutesPerMonth(100), 0);
 });
+test('downtime applies only to time-based measures', () => {
+  for (const measures of ['Virtual Machine connectivity', 'Database connectivity', 'Load Balancer data path availability', 'Kubernetes API server uptime'])
+    assert.equal(isTimeBasedSlaMeasure(measures), true, measures);
+  for (const measures of ['Storage transaction success rate', 'Key Vault transaction success', 'Managed HSM transaction availability', 'Grafana workspace request availability', 'Failover of a protected instance', 'Scheduled contact minutes able to pass data end to end', undefined, ''])
+    assert.equal(isTimeBasedSlaMeasure(measures), false, String(measures));
+});
+
 
 test('availability model input validation', () => {
   const member = name => ({ providerName: ProviderName.Azure, scopeId: subscriptionId, resourceId: vm(name) });
