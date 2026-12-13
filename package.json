@@ -1,6 +1,6 @@
 {
   "name": "@spottoai/types-package",
-  "version": "1.1.181",
+  "version": "1.1.182",
   "description": "Shared TypeScript interfaces for SpottoAI",
   "repository": {
     "type": "git",
@@ -235,7 +235,7 @@
     "husky": "^9.1.7",
     "lint-staged": "^16.1.5",
     "prettier": "^3.6.2",
-    "rimraf": "^5.0.0",
+    "rimraf": "^6.1.5",
     "typescript": "^5.0.0"
   },
   "peerDependencies": {
