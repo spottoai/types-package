@@ -28,8 +28,9 @@ const assessment = (resourceId, patch = {}) => ({
   percent: 99.9,
   offerKey: 'virtual-machines/single/premium',
   measures: 'Virtual machine connectivity',
+  measureKind: 'time',
   facts: [{ key: 'diskType', value: 'Premium SSD', source: { resourceId, path: 'properties.storageProfile.osDisk' } }],
-  ownOffer: { offerKey: 'virtual-machines/single/premium', percent: 99.9 },
+  ownOffer: { offerKey: 'virtual-machines/single/premium', percent: 99.9, measureKind: 'time' },
   redundancySetId: 'zones:fixture',
   upgradePath: { offerKey: 'virtual-machines/zones', percent: 99.99, unmet: [{ key: 'zoneCount', operator: 'gte', value: 2, actual: [1] }] },
   ...patch,
@@ -99,6 +100,9 @@ test('the projection rejects inconsistent or optimistic content', () => {
     'unknown operation': p => (p.assessments[2].operationOffers[0].operation = 'list'),
     'unknown operator': p => (p.assessments[0].upgradePath.unmet[0].operator = 'between'),
     'missing catalogue hash': p => delete p.catalogue.documentSha256,
+    'unknown measure kind': p => (p.assessments[0].measureKind = 'minutes'),
+    'unknown offer measure kind': p => (p.assessments[0].ownOffer.measureKind = 'calls'),
+    'unknown set measure kind': p => (p.redundancySets[0].measureKind = 'calls'),
   };
   for (const [name, patch] of Object.entries(cases)) {
     const candidate = projection();
@@ -115,6 +119,7 @@ test('the availability summary carries the covering group offer, upgrade and par
     percent: 99.9,
     offerKey: 'virtual-machines/single/premium',
     measures: 'Virtual machine connectivity',
+    measureKind: 'time',
     redundancySetId: 'zones:fixture',
     upgradePercent: 99.99,
   });
@@ -136,12 +141,33 @@ test('allowed downtime uses a 730-hour month', () => {
   assert.equal(slaAllowedDowntimeMinutesPerMonth(100), 0);
 });
 test('downtime applies only to time-based measures', () => {
-  for (const measures of ['Virtual Machine connectivity', 'Database connectivity', 'Load Balancer data path availability', 'Kubernetes API server uptime'])
+  for (const measures of [
+    'Virtual Machine connectivity',
+    'Database connectivity',
+    'Load Balancer data path availability',
+    'Kubernetes API server uptime',
+  ])
     assert.equal(isTimeBasedSlaMeasure(measures), true, measures);
-  for (const measures of ['Storage transaction success rate', 'Key Vault transaction success', 'Managed HSM transaction availability', 'Grafana workspace request availability', 'Failover of a protected instance', 'Scheduled contact minutes able to pass data end to end', undefined, ''])
+  for (const measures of [
+    'Storage transaction success rate',
+    'Key Vault transaction success',
+    'Managed HSM transaction availability',
+    'Grafana workspace request availability',
+    'Failover of a protected instance',
+    'Scheduled contact minutes able to pass data end to end',
+    undefined,
+    '',
+  ])
     assert.equal(isTimeBasedSlaMeasure(measures), false, String(measures));
+  // A structured measure kind decides over the words: request-counted "availability" gets no downtime, and a
+  // minute-counted "transaction success" offer does.
+  assert.equal(isTimeBasedSlaMeasure({ measures: 'Event Hub availability', measureKind: 'requests' }), false);
+  assert.equal(isTimeBasedSlaMeasure({ measures: 'Key Vault transaction success', measureKind: 'time' }), true);
+  assert.equal(isTimeBasedSlaMeasure({ measures: 'Stream Analytics API call success and job availability', measureKind: 'mixed' }), false);
+  // Without a kind, an offer object falls back to its words.
+  assert.equal(isTimeBasedSlaMeasure({ measures: 'Virtual Machine connectivity' }), true);
+  assert.equal(isTimeBasedSlaMeasure({}), false);
 });
-
 
 test('availability model input validation', () => {
   const member = name => ({ providerName: ProviderName.Azure, scopeId: subscriptionId, resourceId: vm(name) });

@@ -34,6 +34,17 @@ export type SlaOperation = (typeof SLA_OPERATIONS)[number];
 export const SLA_REDUNDANCY_SET_KINDS = ['availabilitySet', 'dedicatedHostGroup', 'scaleSet', 'zones'] as const;
 export type SlaRedundancySetKind = (typeof SLA_REDUNDANCY_SET_KINDS)[number];
 
+/**
+ * How an offer's percentage is measured, from the published definition:
+ * - `time`: the share of minutes the service is available (Maximum Available Minutes less Downtime), so the percentage
+ *   converts to allowed downtime;
+ * - `requests`: the share of requests, transactions, executions or jobs that succeed; it says nothing about how long the
+ *   service may be down;
+ * - `mixed`: one offer combines both.
+ */
+export const SLA_MEASURE_KINDS = ['time', 'requests', 'mixed'] as const;
+export type SlaMeasureKind = (typeof SLA_MEASURE_KINDS)[number];
+
 export const SLA_CONDITION_OPERATORS = ['eq', 'ne', 'in', 'notIn', 'gte', 'lte', 'contains', 'regex', 'exists'] as const;
 export type SlaConditionOperator = (typeof SLA_CONDITION_OPERATORS)[number];
 
@@ -58,6 +69,8 @@ export interface SlaOfferReference {
   /** Stable, reviewed offer key, for example `virtual-machines/single/premium`. */
   offerKey: string;
   percent: number;
+  /** How this offer's percentage is measured; absent from engines that predate it. */
+  measureKind?: SlaMeasureKind;
 }
 
 /** The offer for one operation of an operation-dependent service (for example storage reads and writes). */
@@ -93,6 +106,8 @@ export interface SlaRedundancySet {
   /** Present only when the set earns the group offer. */
   offerKey?: string;
   percent?: number;
+  /** How the group offer's percentage is measured. */
+  measureKind?: SlaMeasureKind;
 }
 
 /** A provider recovery commitment (RTO or RPO). Separate from uptime; never folded into `percent`. */
@@ -116,6 +131,8 @@ export interface SlaAssessment {
   offerKey?: string;
   /** What the SLA measures, for example API-server availability only. */
   measures?: string;
+  /** How the headline offer's percentage is measured; absent from engines that predate it. */
+  measureKind?: SlaMeasureKind;
   facts: SlaFact[];
   /** The offer the resource earns on its own when a redundancy set decides the headline. */
   ownOffer?: SlaOfferReference;
@@ -189,6 +206,8 @@ export interface SlaAvailabilitySummary {
   percent: number | null;
   offerKey?: string;
   measures?: string;
+  /** How the headline offer's percentage is measured. */
+  measureKind?: SlaMeasureKind;
   /** Present when the resource belongs to a proven redundancy set. */
   redundancySetId?: string;
   /** The set's group offer, when the set earns one and it covers this resource (a member outside it keeps its own offer). */
@@ -208,6 +227,7 @@ export function toSlaAvailabilitySummary(assessment: SlaAssessment, redundancySe
     percent: assessment.percent,
     ...(assessment.offerKey ? { offerKey: assessment.offerKey } : {}),
     ...(assessment.measures ? { measures: assessment.measures } : {}),
+    ...(assessment.measureKind ? { measureKind: assessment.measureKind } : {}),
     ...(assessment.redundancySetId ? { redundancySetId: assessment.redundancySetId } : {}),
     ...(set?.percent !== undefined && set.offerKey === assessment.offerKey ? { groupPercent: set.percent } : {}),
     ...(assessment.upgradePath ? { upgradePercent: assessment.upgradePath.percent } : {}),
@@ -220,18 +240,23 @@ export function slaAllowedDowntimeMinutesPerMonth(percent: number): number {
   return ((100 - percent) / 100) * SLA_HOURS_PER_MONTH * 60;
 }
 
-/** Measures counted in failed requests, transactions or deliveries, or in events rather than time. */
+/** Fallback for offers without `measureKind`: measures counted in failed requests, transactions or deliveries, or in events. */
 const SLA_NOT_TIME_MEASURE =
   /success|transaction|request|response|deliver|failover|mitigation|minutes|calls|token|operations|messages|starts|sign-in/i;
 /** Measures of the time a service is reachable or running. */
 const SLA_TIME_MEASURE = /connectivity|availability|uptime/i;
 
+/** An offer, assessment or summary that says what its SLA measures. */
+export type SlaMeasured = { measures?: string; measureKind?: SlaMeasureKind };
+
 /**
- * Whether an offer's `measures` (the published contract's free-text description of what the SLA measures) is the share of
- * time the service is available, so its percentage converts to allowed downtime. A share of failed requests or
- * transactions (storage, Cosmos DB, Key Vault) says nothing about how long a service may be down: such offers, and any
- * measure that is missing or not recognised as time-based, get no downtime figure.
+ * Whether an offer's percentage is a share of time the service is available, so it converts to allowed downtime. The
+ * offer's `measureKind` decides: only `time` qualifies. A share of failed requests or transactions (storage, Cosmos DB)
+ * says nothing about how long a service may be down. Without `measureKind` (an engine that predates it, or a bare
+ * `measures` string) the free-text `measures` is read cautiously: missing or unrecognised measures get no downtime.
  */
-export function isTimeBasedSlaMeasure(measures: string | undefined): boolean {
+export function isTimeBasedSlaMeasure(offer: string | SlaMeasured | undefined): boolean {
+  if (offer !== undefined && typeof offer === 'object' && offer.measureKind !== undefined) return offer.measureKind === 'time';
+  const measures = typeof offer === 'string' ? offer : offer?.measures;
   return typeof measures === 'string' && !SLA_NOT_TIME_MEASURE.test(measures) && SLA_TIME_MEASURE.test(measures);
 }

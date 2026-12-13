@@ -4,6 +4,7 @@ import {
   SLA_ASSESSMENTS_SOURCE,
   SLA_ASSESSMENT_STATUSES,
   SLA_CONDITION_OPERATORS,
+  SLA_MEASURE_KINDS,
   SLA_OPERATIONS,
   SLA_REDUNDANCY_SET_KINDS,
   type SlaAssessment,
@@ -16,10 +17,12 @@ const STATUSES = new Set<string>(SLA_ASSESSMENT_STATUSES);
 const OPERATIONS = new Set<string>(SLA_OPERATIONS);
 const SET_KINDS = new Set<string>(SLA_REDUNDANCY_SET_KINDS);
 const OPERATORS = new Set<string>(SLA_CONDITION_OPERATORS);
+const MEASURE_KINDS = new Set<string>(SLA_MEASURE_KINDS);
 
 const isPercent = (value: unknown): value is number => isFiniteNumber(value) && value >= 0 && value <= 100;
 const isNullablePercent = (value: unknown): boolean => value === null || isPercent(value);
 const isOptionalString = (value: unknown): boolean => value === undefined || isString(value);
+const isOptionalMeasureKind = (value: unknown): boolean => value === undefined || (isString(value) && MEASURE_KINDS.has(value));
 const isOptionalArrayOf = (value: unknown, check: (item: unknown) => boolean): boolean =>
   value === undefined || (Array.isArray(value) && value.every(check));
 const isScalar = (value: unknown): boolean => typeof value === 'string' || typeof value === 'boolean' || isFiniteNumber(value);
@@ -36,7 +39,8 @@ const isClaimedPercent = (status: unknown, percent: unknown): boolean =>
 
 const normalizedId = (id: string): string => id.trim().toLowerCase().replace(/\/+$/, '');
 
-const isOfferReference = (value: unknown): boolean => isRecord(value) && isString(value.offerKey) && isPercent(value.percent);
+const isOfferReference = (value: unknown): boolean =>
+  isRecord(value) && isString(value.offerKey) && isPercent(value.percent) && isOptionalMeasureKind(value.measureKind);
 
 const isFact = (value: unknown): boolean =>
   isRecord(value) &&
@@ -66,7 +70,8 @@ export const isSlaRedundancySet = (value: unknown): value is SlaRedundancySet =>
   SET_KINDS.has(value.kind) &&
   isStringArray(value.memberIds) &&
   isOptionalString(value.offerKey) &&
-  (value.percent === undefined || isPercent(value.percent));
+  (value.percent === undefined || isPercent(value.percent)) &&
+  isOptionalMeasureKind(value.measureKind);
 
 export const isSlaAssessment = (value: unknown): value is SlaAssessment =>
   isRecord(value) &&
@@ -78,6 +83,7 @@ export const isSlaAssessment = (value: unknown): value is SlaAssessment =>
   isClaimedPercent(value.status, value.percent) &&
   isOptionalString(value.offerKey) &&
   isOptionalString(value.measures) &&
+  isOptionalMeasureKind(value.measureKind) &&
   Array.isArray(value.facts) &&
   value.facts.every(isFact) &&
   (value.ownOffer === undefined || isOfferReference(value.ownOffer)) &&
@@ -105,6 +111,7 @@ export const isSlaAvailabilitySummary = (value: unknown): value is SlaAvailabili
   isClaimedPercent(value.status, value.percent) &&
   isOptionalString(value.offerKey) &&
   isOptionalString(value.measures) &&
+  isOptionalMeasureKind(value.measureKind) &&
   isOptionalString(value.redundancySetId) &&
   (value.groupPercent === undefined || isPercent(value.groupPercent)) &&
   (value.upgradePercent === undefined || isPercent(value.upgradePercent)) &&
