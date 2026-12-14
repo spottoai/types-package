@@ -69,6 +69,16 @@ export interface AlertInvestigationExecution extends AlertInvestigationStartRequ
   expiresAtUtc: string;
   grants: AlertInvestigationEvidenceGrant[];
   limits: AlertInvestigationLimits;
+  /**
+   * The lowercased Azure alert resource ID the API resolved at admission, inside the scope. The worker reads this alert
+   * directly instead of searching for it. Absent on runs admitted before it was recorded.
+   */
+  providerAlertId?: string;
+  /**
+   * The incident window worked out at admission from the live alert: the look-back before the firing through its
+   * resolution, or through the firing for an alert that records one event. Absent on runs admitted before it was recorded.
+   */
+  window?: MonitoringReportWindow;
 }
 
 export type AlertInvestigationStage = 'timeline' | 'specialists' | 'synthesis' | 'critique';
@@ -87,6 +97,8 @@ export type AlertInvestigationRun = {
   trigger: AlertInvestigationTriggerKind;
   alertInstanceId?: string;
   scope?: MonitoringReportScope;
+  /** Set only in a response, never stored: whether the reader may cancel this run, which only its initiator can do. */
+  viewerCanCancel?: boolean;
 } & (
   | { state: 'queued' }
   | { state: 'running'; stage: AlertInvestigationStage }

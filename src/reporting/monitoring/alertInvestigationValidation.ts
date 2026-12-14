@@ -112,7 +112,7 @@ const resultReference = (value: unknown): boolean => shape(value, ['runId', 'rev
 export function isAlertInvestigationRun(value: unknown): value is AlertInvestigationRun {
   if (!isPlainRecord(value)) return false;
   const base = ['runId', 'admittedAtUtc', 'trigger', 'state'];
-  const optionalKeys = ['alertInstanceId', 'scope'];
+  const optionalKeys = ['alertInstanceId', 'scope', 'viewerCanCancel'];
   const stateKeys: Record<string, string[]> = {
     queued: [],
     running: ['stage'],
@@ -134,7 +134,8 @@ export function isAlertInvestigationRun(value: unknown): value is AlertInvestiga
     (value.state !== 'running' || oneOf(value.stage, STAGES)) &&
     (value.completedAtUtc === undefined || (isIsoUtcTimestamp(value.completedAtUtc) && value.completedAtUtc >= value.admittedAtUtc)) &&
     (value.state !== 'completed' || resultReference(value.result)) &&
-    (value.reasonCode === undefined || id(value.reasonCode))
+    (value.reasonCode === undefined || id(value.reasonCode)) &&
+    (value.viewerCanCancel === undefined || typeof value.viewerCanCancel === 'boolean')
   );
 }
 
@@ -184,7 +185,7 @@ export function isAlertInvestigationExecution(value: unknown): value is AlertInv
       'expiresAtUtc',
       'grants',
       'limits',
-    ])
+    ], ['providerAlertId', 'window'])
   )
     return false;
   return (
@@ -207,8 +208,17 @@ export function isAlertInvestigationExecution(value: unknown): value is AlertInv
         isAccess(grant.access)
     ) &&
     shape(value.limits, ['maxReads', 'maxRows', 'maxBytes', 'maxModelCalls', 'maxElapsedMs']) &&
-    Object.values(value.limits).every(count)
+    Object.values(value.limits).every(count) &&
+    (value.providerAlertId === undefined || providerAlertIn(value.providerAlertId, value.scope)) &&
+    (value.window === undefined || window(value.window))
   );
+}
+
+/** A lowercased Azure alert resource ID inside the run's subscription. */
+function providerAlertIn(value: unknown, scope: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 512 || value !== value.toLowerCase()) return false;
+  const scopeId = isPlainRecord(scope) && typeof scope.providerScopeId === 'string' ? scope.providerScopeId.toLowerCase() : undefined;
+  return Boolean(scopeId) && value.startsWith(`/subscriptions/${scopeId}/providers/microsoft.alertsmanagement/alerts/`) && !/[\s?#]/u.test(value);
 }
 
 function isActor(value: unknown): boolean {

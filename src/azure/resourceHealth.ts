@@ -189,6 +189,12 @@ export interface AzureResourceHealthEventCollection {
   subscriptionId: string;
   source: typeof AZURE_RESOURCE_HEALTH_EVENTS_SOURCE;
   queryStartTime: string;
+  /**
+   * The earliest time the retained events cover. Collection is incremental, so events from earlier queries are kept and
+   * this stays at the first query's start, while `queryStartTime` is only the latest query's. Absent on collections
+   * written before it was recorded.
+   */
+  retainedFrom?: string;
   highWatermark?: string;
   events: AzureResourceHealthEvent[];
 }
