@@ -12,6 +12,16 @@ export const ENVIRONMENT_CONTRACT_LIMITS_V1 = Object.freeze({
    * and a detail section is a summary, not an inventory.
    */
   sectionListItems: 10,
+  /**
+   * Optional capability documents (backups.md, monitoring-coverage.md, ...) carry the detail behind the pillar
+   * summaries, so they scale with the estate: a large estate with many issues gets a complete document rather than a
+   * clipped one. Chat reads them by section or search, never attached whole.
+   */
+  capabilityDocumentBytes: 128 * 1024,
+  /** The structured facts file behind one capability document. */
+  capabilityFactsBytes: 512 * 1024,
+  capabilityFactItems: 1000,
+  capabilityFactSections: 30,
   customerStringScalars: 4096,
   safeLabelScalars: 512,
   scopeIdentifierScalars: 2048,
@@ -86,7 +96,11 @@ export type EnvironmentEffortV1 = (typeof ENVIRONMENT_EFFORTS_V1)[number];
 export type EnvironmentMoneyBasisV1 = 'billed' | 'amortized' | 'unknown';
 export type EnvironmentSavingsAdditivityV1 = 'additive' | 'scenario-non-additive';
 export type EnvironmentMoneyProvenanceV1 =
-  'subscription-summary' | 'subscription-resources' | 'cost-savings-summary' | 'savings-aggregate' | 'recommendation';
+  | 'subscription-summary'
+  | 'subscription-resources'
+  | 'cost-savings-summary'
+  | 'savings-aggregate'
+  | 'recommendation';
 
 export interface EnvironmentScopeV1 {
   kind: 'azure-subscription';

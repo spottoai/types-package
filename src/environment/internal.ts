@@ -82,7 +82,14 @@ export const utf8ByteLength = (value: string): number => {
   return bytes;
 };
 
-export const hasSafeContainerShape = (value: unknown, depth = 0, seen = new Set<object>(), requireJsonArrays = false): boolean => {
+/** `maxListItems` lets a contract with its own list limit (capability facts) validate longer lists; every other caller keeps the bounded default. */
+export const hasSafeContainerShape = (
+  value: unknown,
+  depth = 0,
+  seen = new Set<object>(),
+  requireJsonArrays = false,
+  maxListItems: number = ENVIRONMENT_CONTRACT_LIMITS_V1.boundedListItems
+): boolean => {
   if (depth > ENVIRONMENT_CONTRACT_LIMITS_V1.validatedContainerDepth) return false;
   if (typeof value !== 'object' || value === null) return true;
   if (seen.has(value)) return false;
@@ -92,15 +99,17 @@ export const hasSafeContainerShape = (value: unknown, depth = 0, seen = new Set<
     // require a stable round-trip; existing Azure callers retain their policy.
     const keys = requireJsonArrays ? Object.keys(value) : [];
     const valid =
-      value.length <= ENVIRONMENT_CONTRACT_LIMITS_V1.boundedListItems &&
+      value.length <= maxListItems &&
       (!requireJsonArrays ||
         (Object.getPrototypeOf(value) === Array.prototype && keys.length === value.length && keys.every((key, index) => key === String(index)))) &&
-      value.every(item => hasSafeContainerShape(item, depth + 1, seen, requireJsonArrays));
+      value.every(item => hasSafeContainerShape(item, depth + 1, seen, requireJsonArrays, maxListItems));
     seen.delete(value);
     return valid;
   }
   if (!isRecord(value)) return false;
-  const valid = Object.keys(value).every(key => !PROTOTYPE_KEYS.has(key) && hasSafeContainerShape(value[key], depth + 1, seen, requireJsonArrays));
+  const valid = Object.keys(value).every(
+    key => !PROTOTYPE_KEYS.has(key) && hasSafeContainerShape(value[key], depth + 1, seen, requireJsonArrays, maxListItems)
+  );
   seen.delete(value);
   return valid;
 };

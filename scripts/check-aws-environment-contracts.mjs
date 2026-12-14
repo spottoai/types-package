@@ -450,7 +450,7 @@ for (const [build, api] of builds) {
     [{ ...optionalDocument, scope: { ...scope, companyId: 'other-company' } }],
     [{ ...optionalDocument, scope: { kind: 'azure-tenant', tenantId: 'tenant-1' } }],
     [optionalDocument, optionalDocument],
-    [{ ...optionalDocument, content: content('text/markdown; charset=utf-8', 8193) }],
+    [{ ...optionalDocument, content: content('text/markdown; charset=utf-8', api.ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityDocumentBytes + 1) }],
     Array.from({ length: 17 }, (_, index) => ({ ...optionalDocument, documentId: `doc-${index}`, fileName: `doc-${index}.md`, evidence: [] })),
   ]) assert.equal(isPointer({ ...pointer, optionalDocuments }), false, `${build}: reject invalid optional documents`);
   const facts = {
