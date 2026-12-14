@@ -73,7 +73,7 @@ for (const e of [environment, esm]) {
     { requiredFeatures: [] },
     { requiredFeatures: ['different'] },
     { extra: true },
-    { content: { ...document.content, byteCount: 8193 } },
+    { content: { ...document.content, byteCount: environment.ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityDocumentBytes + 1 } },
     { content: { ...document.content, contentSha256: 'invalid' } },
     { content: { ...document.content, approximateTokenCount: 999 } },
     { evidence: Array(1) },
@@ -89,7 +89,12 @@ for (const e of [environment, esm]) {
     true
   );
   assert.equal(
-    e.isEnvironmentCapabilityDocumentV1({ ...document, evidence: [{ ...document.evidence[0], content: content('application/json', 32769) }] }),
+    e.isEnvironmentCapabilityDocumentV1({
+      ...document,
+      evidence: [
+        { ...document.evidence[0], content: content('application/json', environment.ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactsBytes + 1) },
+      ],
+    }),
     false
   );
   assert.equal(e.isEnvironmentCapabilityFactsV1(facts), true);
@@ -97,7 +102,7 @@ for (const e of [environment, esm]) {
   for (const patch of [
     { scope: { ...scope, tenantId: 'other' } },
     { sections: Array(1) },
-    { sections: Array(11).fill(facts.sections[0]) },
+    { sections: Array(environment.ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactSections + 1).fill(facts.sections[0]) },
     { extra: true },
     { observedAt: 'yesterday' },
   ])
@@ -170,9 +175,13 @@ assert.equal(environment.isEnvironmentCapabilityDocumentV1({ ...document, requir
 const customDocuments = Object.assign([document], { extra: true });
 assert.equal(environment.isEnvironmentCapabilityDocumentSetV1(customDocuments, scope), false);
 const customFacts = Object.assign([...facts.sections[0].facts.items], { toJSON: () => [] });
-assert.equal(environment.isEnvironmentCapabilityFactsV1({
-  ...facts, sections: [{ ...facts.sections[0], facts: { ...facts.sections[0].facts, items: customFacts } }],
-}), false);
+assert.equal(
+  environment.isEnvironmentCapabilityFactsV1({
+    ...facts,
+    sections: [{ ...facts.sections[0], facts: { ...facts.sections[0].facts, items: customFacts } }],
+  }),
+  false
+);
 assert.equal(
   isAIEnvironmentEvidenceMatch({
     safeLabel: 'Future evidence',
@@ -235,11 +244,23 @@ assert.equal(
   false,
   'immutable filenames cannot collide across documents'
 );
-const lotsOfFacts = Array.from({ length: 51 }, (_, i) => ({ ...facts.sections[0].facts.items[0], factId: `fact-${i}` }));
+const factLimit = environment.ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactItems;
+// Enough maximum-length text facts to pass the byte limit while staying under the fact count limit.
+const oversizedTextFacts = Math.ceil(environment.ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactsBytes / 4096) + 1;
+// The limit is accepted; one more fact is refused.
+const factsOf = count => Array.from({ length: count }, (_, i) => ({ ...facts.sections[0].facts.items[0], factId: `fact-${i}` }));
+const lotsOfFacts = factsOf(factLimit + 1);
 assert.equal(
   environment.isEnvironmentCapabilityFactsV1({
     ...facts,
-    sections: [{ ...facts.sections[0], facts: { items: lotsOfFacts, totalCount: 51, includedCount: 51, truncated: false } }],
+    sections: [{ ...facts.sections[0], facts: { items: factsOf(factLimit), totalCount: factLimit, includedCount: factLimit, truncated: false } }],
+  }),
+  true
+);
+assert.equal(
+  environment.isEnvironmentCapabilityFactsV1({
+    ...facts,
+    sections: [{ ...facts.sections[0], facts: { items: lotsOfFacts, totalCount: factLimit + 1, includedCount: factLimit + 1, truncated: false } }],
   }),
   false
 );
@@ -257,26 +278,31 @@ assert.equal(
       {
         ...facts.sections[0],
         facts: {
-          items: Array.from({ length: 9 }, (_, i) => ({ factId: `fact-${i}`, label: 'Text', value: { kind: 'text', value: 'x'.repeat(4096) } })),
-          totalCount: 9,
-          includedCount: 9,
+          items: Array.from({ length: oversizedTextFacts }, (_, i) => ({
+            factId: `fact-${i}`,
+            label: 'Text',
+            value: { kind: 'text', value: 'x'.repeat(4096) },
+          })),
+          totalCount: oversizedTextFacts,
+          includedCount: oversizedTextFacts,
           truncated: false,
         },
       },
     ],
   }),
   false,
-  'JSON evidence stays within32KiB'
+  'JSON evidence stays within the capability facts byte limit'
 );
 
-for (const { isAIEnvironmentEvidenceMatch: guard } of [
-  await import('../dist/index.js'),
-  await import('../dist/esm/ai/grounding.js'),
-]) {
+for (const { isAIEnvironmentEvidenceMatch: guard } of [await import('../dist/index.js'), await import('../dist/esm/ai/grounding.js')]) {
   const legacy = {
-    safeLabel: 'Legacy source', portalRoute: '/company/company-1/dashboard',
-    artifactKind: 'subscription-summary', sourceCompletedAt: facts.observedAt,
-    coverageStatus: 'complete', truncated: false, citationIds: ['source-call-1'],
+    safeLabel: 'Legacy source',
+    portalRoute: '/company/company-1/dashboard',
+    artifactKind: 'subscription-summary',
+    sourceCompletedAt: facts.observedAt,
+    coverageStatus: 'complete',
+    truncated: false,
+    citationIds: ['source-call-1'],
   };
   const generic = { ...legacy, artifactKind: 'environment-capability-evidence', sourceKey: 'a'.repeat(64) };
   assert.equal(guard(legacy), true, 'legacy source metadata remains valid without sourceKey');

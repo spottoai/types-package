@@ -7,6 +7,17 @@ export interface AlertInvestigationStartRequest {
   alertInstanceId: string;
 }
 
+/** Minutes the timeline looks back before the first firing when the engineer has not widened it. */
+export const ALERT_TIMELINE_DEFAULT_LOOKBACK_MINUTES = 120;
+/** The widest look-back an engineer can choose: 24 hours before the first firing. */
+export const ALERT_TIMELINE_MAX_LOOKBACK_MINUTES = 1440;
+
+/** A timeline request from a reader. The window ends at resolution or the request time. */
+export interface AlertTimelineRequest extends AlertInvestigationStartRequest {
+  /** Whole minutes before the first firing, at most `ALERT_TIMELINE_MAX_LOOKBACK_MINUTES`; the default applies when omitted. */
+  lookbackMinutes?: number;
+}
+
 export const ALERT_INVESTIGATION_CAPABILITIES = [
   'alerts.history',
   'metrics.window',
@@ -58,6 +69,16 @@ export interface AlertInvestigationExecution extends AlertInvestigationStartRequ
   expiresAtUtc: string;
   grants: AlertInvestigationEvidenceGrant[];
   limits: AlertInvestigationLimits;
+  /**
+   * The lowercased Azure alert resource ID the API resolved at admission, inside the scope. The worker reads this alert
+   * directly instead of searching for it. Absent on runs admitted before it was recorded.
+   */
+  providerAlertId?: string;
+  /**
+   * The incident window worked out at admission from the live alert: the look-back before the firing through its
+   * resolution, or through the firing for an alert that records one event. Absent on runs admitted before it was recorded.
+   */
+  window?: MonitoringReportWindow;
 }
 
 export type AlertInvestigationStage = 'timeline' | 'specialists' | 'synthesis' | 'critique';
@@ -66,10 +87,18 @@ export interface AlertInvestigationResultReference {
   revision: string;
 }
 
+/**
+ * A run as its readers see it. The alert instance and scope appear together, so earlier runs of one alert can be listed
+ * and resumed; runs recorded before they were carried omit both.
+ */
 export type AlertInvestigationRun = {
   runId: string;
   admittedAtUtc: string;
   trigger: AlertInvestigationTriggerKind;
+  alertInstanceId?: string;
+  scope?: MonitoringReportScope;
+  /** Set only in a response, never stored: whether the reader may cancel this run, which only its initiator can do. */
+  viewerCanCancel?: boolean;
 } & (
   | { state: 'queued' }
   | { state: 'running'; stage: AlertInvestigationStage }
@@ -162,11 +191,80 @@ export type AlertTimelineEntry = {
     }
 );
 
+/**
+ * The authorized timeline request the API sends to the provider engine. The API resolves the alert from the reader's
+ * opaque identifier and authorized scope first, so neither the opaque Portal identifier nor a client-chosen scope
+ * reaches the engine; the API binds the opaque identifier to the timeline it returns.
+ */
+export interface AlertTimelineEngineRequest {
+  companyId: string;
+  /** The subscription or account that holds the alert, as resolved by the API. */
+  scope: MonitoringReportScope;
+  /** The provider's own alert identifier, inside `scope`. */
+  providerAlertId: string;
+  /** The look-back before the first firing through resolution or the request time. */
+  window: MonitoringReportWindow;
+  /** What this reader may see. The engine omits what is not visible rather than relying on a later projection. */
+  visibility: {
+    /** Actors and operation details of management changes; without it a change shows only that it occurred and its target. */
+    changeDetail: boolean;
+    /** Deployment integrations that are connected for the company and visible to this reader. */
+    deploymentIntegrations: AlertTimelineDeploymentRun['integration'][];
+  };
+}
+
 export interface AlertTimeline extends AlertInvestigationStartRequest {
   alert: MonitoringReportOpenAlert;
   window: MonitoringReportWindow;
   coverage: AlertTimelineCoverage[];
   entries: ReportBoundedRows<AlertTimelineEntry>;
+}
+
+/** Longest a timeline request stays admissible after the API admits it. The engine fails a later request as expired. */
+export const ALERT_TIMELINE_REQUEST_TTL_MINUTES = 10;
+
+/**
+ * Queue pointer the API publishes for one timeline assembly, as `{ entity: 'alert-timeline', action: 'assemble', job }`.
+ * Identity only: the authorized request is in the protected record the API writes first.
+ */
+export interface AlertTimelineJobRequested {
+  companyId: string;
+  scope: MonitoringReportScope;
+  requestId: string;
+}
+
+/** Protected record the API writes before it publishes the job. */
+export interface AlertTimelineRequestRecord {
+  requestId: string;
+  admittedAtUtc: string;
+  expiresAtUtc: string;
+  request: AlertTimelineEngineRequest;
+}
+
+export const ALERT_TIMELINE_FAILURE_REASONS = [
+  'request-expired',
+  'request-invalid',
+  'subscription-not-found',
+  'alert-not-found',
+  'assembly-failed',
+] as const;
+export type AlertTimelineFailureReason = (typeof ALERT_TIMELINE_FAILURE_REASONS)[number];
+
+/** What the engine writes in place of a timeline when it cannot assemble one. */
+export interface AlertTimelineFailure {
+  requestId: string;
+  failedAtUtc: string;
+  reasonCode: AlertTimelineFailureReason;
+}
+
+/** Storage paths of one timeline request, in the `azure-conformed` container. */
+export interface AlertTimelineStoragePaths {
+  /** Written by the API: `AlertTimelineRequestRecord`. */
+  request: string;
+  /** Written once by the engine: `AlertTimeline`. */
+  timeline: string;
+  /** Written once by the engine when no timeline can be assembled: `AlertTimelineFailure`. */
+  failure: string;
 }
 
 export interface AlertInvestigationEvidenceReference {
@@ -220,11 +318,16 @@ export interface AlertInvestigationResult extends AlertInvestigationResultRefere
   restrictedConclusion?: AlertInvestigationAccessRequired;
 }
 
-/** Reporter identity and timestamp are server-owned and the feedback leaves the cited result immutable. */
-export interface AlertInvestigationFeedback {
+/** What an engineer submits about a result. Who recorded it and when are added by the server. */
+export interface AlertInvestigationFeedbackInput {
   result: AlertInvestigationResultReference;
   decision: 'confirmed' | 'corrected';
+  /** The cause the engineer found, only with a correction. */
   actualCause?: string;
+}
+
+/** Reporter identity and timestamp are server-owned and the feedback leaves the cited result immutable. */
+export interface AlertInvestigationFeedback extends AlertInvestigationFeedbackInput {
   recordedByUserId: string;
   recordedAtUtc: string;
 }

@@ -371,6 +371,120 @@ test('alert investigation results reject unknown evidence and require derived cl
   }
 });
 
+test('alert timeline requests, engine requests, runs and feedback accept only authorized, bounded shapes', () => {
+  const request = { scope, alertInstanceId: 'alert-one' };
+  const alertId = `/subscriptions/${scope.providerScopeId}/providers/Microsoft.AlertsManagement/alerts/0b0e3c2a-7d1f-4a55-9c43-6f5f0d3f1a11`;
+  const engineRequest = {
+    companyId,
+    scope,
+    providerAlertId: alertId,
+    window: { fromInclusive: '2026-12-08T07:00:00.000Z', throughExclusive: '2026-12-08T09:30:00.000Z' },
+    visibility: { changeDetail: false, deploymentIntegrations: ['github-actions'] },
+  };
+  const run = { runId: 'investigation-one', admittedAtUtc: '2026-12-08T09:00:00.000Z', trigger: 'portal', state: 'queued' };
+  const completed = {
+    ...run,
+    ...request,
+    state: 'completed',
+    completedAtUtc: '2026-12-08T09:06:00.000Z',
+    result: { runId: 'investigation-one', revision: 'result-revision' },
+  };
+  const feedback = { result: completed.result, decision: 'corrected', actualCause: 'A certificate expired on the gateway.' };
+  for (const contracts of [cjs, esm]) {
+    assert.equal(contracts.ALERT_TIMELINE_DEFAULT_LOOKBACK_MINUTES, 120);
+    assert.equal(contracts.isAlertTimelineRequest(request), true);
+    assert.equal(contracts.isAlertTimelineRequest({ ...request, lookbackMinutes: 1440 }), true);
+    assert.equal(contracts.isAlertTimelineRequest({ ...request, lookbackMinutes: 1441 }), false);
+    assert.equal(contracts.isAlertTimelineRequest({ ...request, lookbackMinutes: 30.5 }), false);
+    assert.equal(contracts.isAlertTimelineRequest({ ...request, lookbackMinutes: 0 }), false);
+    assert.equal(contracts.isAlertTimelineRequest({ ...request, providerAlertId: alertId }), false);
+
+    assert.equal(contracts.isAlertTimelineEngineRequest(engineRequest), true);
+    // The engine never receives the opaque Portal identifier, and the alert must sit in the authorized subscription.
+    assert.equal(contracts.isAlertTimelineEngineRequest({ ...engineRequest, alertInstanceId: 'alert-one' }), false);
+    assert.equal(
+      contracts.isAlertTimelineEngineRequest({
+        ...engineRequest,
+        providerAlertId: alertId.replace(scope.providerScopeId, '11111111-2222-4333-8444-555555555555'),
+      }),
+      false
+    );
+    assert.equal(
+      contracts.isAlertTimelineEngineRequest({ ...engineRequest, visibility: { changeDetail: true, deploymentIntegrations: [] } }),
+      true
+    );
+    assert.equal(
+      contracts.isAlertTimelineEngineRequest({
+        ...engineRequest,
+        visibility: { changeDetail: true, deploymentIntegrations: ['github-actions', 'github-actions'] },
+      }),
+      false
+    );
+    assert.equal(
+      contracts.isAlertTimelineEngineRequest({ ...engineRequest, visibility: { changeDetail: 'yes', deploymentIntegrations: [] } }),
+      false
+    );
+    assert.equal(
+      contracts.isAlertTimelineEngineRequest({
+        ...engineRequest,
+        window: { fromInclusive: engineRequest.window.throughExclusive, throughExclusive: engineRequest.window.fromInclusive },
+      }),
+      false
+    );
+
+    // Timeline queue job: identity only, with the authorized request in the protected record.
+    const timelineJob = { companyId: engineRequest.companyId, scope: engineRequest.scope, requestId: 'timeline-one' };
+    assert.equal(contracts.isAlertTimelineJobRequested(timelineJob), true);
+    assert.equal(contracts.isAlertTimelineJobRequested({ ...timelineJob, request: engineRequest }), false);
+    assert.equal(contracts.isAlertTimelineJobRequested({ ...timelineJob, requestId: '../timeline' }), false);
+    const record = {
+      requestId: 'timeline-one',
+      admittedAtUtc: '2026-12-08T09:00:00.000Z',
+      expiresAtUtc: '2026-12-08T09:10:00.000Z',
+      request: engineRequest,
+    };
+    assert.equal(contracts.isAlertTimelineRequestRecord(record), true);
+    assert.equal(contracts.isAlertTimelineRequestRecord({ ...record, expiresAtUtc: '2026-12-08T09:10:00.001Z' }), false);
+    assert.equal(contracts.isAlertTimelineRequestRecord({ ...record, expiresAtUtc: record.admittedAtUtc }), false);
+    assert.equal(contracts.isAlertTimelineRequestRecord({ ...record, request: { ...engineRequest, alertInstanceId: 'x' } }), false);
+    const failure = { requestId: 'timeline-one', failedAtUtc: '2026-12-08T09:01:00.000Z', reasonCode: 'alert-not-found' };
+    assert.equal(contracts.isAlertTimelineFailure(failure), true);
+    assert.equal(contracts.isAlertTimelineFailure({ ...failure, reasonCode: 'boom' }), false);
+    assert.deepEqual(contracts.alertTimelineStoragePaths(timelineJob), {
+      request: 'companies/comp-one/alert-investigations/timelines/timeline-one/request.json'.replace('comp-one', engineRequest.companyId),
+      timeline: 'companies/comp-one/alert-investigations/timelines/timeline-one/timeline.json'.replace('comp-one', engineRequest.companyId),
+      failure: 'companies/comp-one/alert-investigations/timelines/timeline-one/failure.json'.replace('comp-one', engineRequest.companyId),
+    });
+    assert.throws(() => contracts.alertTimelineStoragePaths({ companyId: engineRequest.companyId, requestId: 'a/b' }));
+
+    assert.equal(contracts.isAlertInvestigationRun(run), true);
+    assert.equal(contracts.isAlertInvestigationRun(completed), true);
+    assert.equal(contracts.isAlertInvestigationRun({ ...run, state: 'running', stage: 'synthesis' }), true);
+    assert.equal(contracts.isAlertInvestigationRun({ ...run, state: 'running', stage: 'drafting' }), false);
+    // The alert instance and scope are carried together or not at all.
+    assert.equal(contracts.isAlertInvestigationRun({ ...run, alertInstanceId: 'alert-one' }), false);
+    assert.equal(contracts.isAlertInvestigationRun({ ...completed, result: undefined }), false);
+    assert.equal(
+      contracts.isAlertInvestigationRun({ ...run, state: 'failed', completedAtUtc: '2026-12-08T08:00:00.000Z', reasonCode: 'timed-out' }),
+      false
+    );
+    assert.equal(
+      contracts.isAlertInvestigationRun({ ...run, state: 'cancelled', completedAtUtc: '2026-12-08T09:01:00.000Z', reasonCode: 'cancelled-by-user' }),
+      true
+    );
+
+    assert.equal(contracts.isAlertInvestigationFeedbackInput(feedback), true);
+    assert.equal(contracts.isAlertInvestigationFeedbackInput({ result: completed.result, decision: 'confirmed' }), true);
+    assert.equal(contracts.isAlertInvestigationFeedbackInput({ ...feedback, decision: 'confirmed' }), false);
+    // Who recorded the feedback and when are added by the server, never accepted from a client.
+    assert.equal(
+      contracts.isAlertInvestigationFeedbackInput({ ...feedback, recordedByUserId: 'operator-one', recordedAtUtc: '2026-12-08T09:10:00.000Z' }),
+      false
+    );
+    assert.equal(contracts.isAlertInvestigationFeedbackInput({ ...feedback, actualCause: '' }), false);
+  }
+});
+
 test('inventory coverage preserves complete totals and admits only verified web test check identities', () => {
   const counts = { confirmedRoute: 1, unconfirmedRoute: 0, noAlert: 0, unknown: 0, excluded: 0 };
   const row = {

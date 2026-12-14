@@ -14,7 +14,7 @@ import { environmentAwsScopesEqual, isEnvironmentAwsAccountScopeV1 } from './aws
 import { isEnvironmentAwsAccountSourceBindingV1 } from './awsValidation.js';
 import { parseEnvironmentAwsLogicalArtifactReferenceV1, parseEnvironmentAwsLogicalResourceReferenceV1 } from './awsReferences.js';
 import { parseEnvironmentCapabilityEvidenceSubjectV1 } from './capabilityIdentifiers.js';
-import { ENVIRONMENT_DOCUMENT_NAMES_V1 } from './contracts.js';
+import { ENVIRONMENT_CONTRACT_LIMITS_V1, ENVIRONMENT_DOCUMENT_NAMES_V1 } from './contracts.js';
 import { ENVIRONMENT_TENANT_DOCUMENT_NAMES_V1, isEnvironmentTenantScopeV1, isEnvironmentTenantSourceBindingV1 } from './tenant.js';
 import {
   SHA256_PATTERN,
@@ -33,7 +33,9 @@ import { isEnvironmentLogicalEvidenceReferenceV1, parseEnvironmentLogicalArtifac
 
 export type EnvironmentCapabilityScopeV1 = EnvironmentScopeV1 | EnvironmentTenantScopeV1 | EnvironmentAwsAccountScopeV1;
 export type EnvironmentCapabilitySourceBindingV1 =
-  EnvironmentSourceBindingV1 | EnvironmentTenantSourceBindingV1 | EnvironmentAwsAccountSourceBindingV1;
+  | EnvironmentSourceBindingV1
+  | EnvironmentTenantSourceBindingV1
+  | EnvironmentAwsAccountSourceBindingV1;
 export interface EnvironmentContentIntegrityV1 {
   mediaType: 'text/markdown; charset=utf-8' | 'application/json';
   byteCount: number;
@@ -162,7 +164,7 @@ export const isEnvironmentCapabilityEvidenceDescriptorV1 = (value: unknown): val
   return value.mode === 'immutable'
     ? hasExactKeys(value, ['evidenceId', 'title', 'requiredFeatures', 'mode', 'fileName', 'content']) &&
         isEnvironmentCapabilityFileNameV1(value.fileName, 'application/json') &&
-        integrity(value.content, 'application/json', 32 * 1024)
+        integrity(value.content, 'application/json', ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactsBytes)
     : value.mode === 'runtime' &&
         hasExactKeys(value, ['evidenceId', 'title', 'requiredFeatures', 'mode', 'projectorId']) &&
         isEnvironmentCapabilityIdentifierV1(value.projectorId);
@@ -183,7 +185,7 @@ export const isEnvironmentCapabilityDocumentV1 = (value: unknown): value is Envi
     !features(value.requiredFeatures, false) ||
     !value.requiredFeatures.includes(value.capabilityId) ||
     !isEnvironmentCapabilityFileNameV1(value.fileName, 'text/markdown; charset=utf-8') ||
-    !integrity(value.content, 'text/markdown; charset=utf-8', 8192) ||
+    !integrity(value.content, 'text/markdown; charset=utf-8', ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityDocumentBytes) ||
     !Array.isArray(value.evidence) ||
     value.evidence.length > 4 ||
     !Array.from(value.evidence).every(isEnvironmentCapabilityEvidenceDescriptorV1)
@@ -278,7 +280,7 @@ export const isEnvironmentCapabilityFactV1 = (value: unknown): value is Environm
 };
 export const isEnvironmentCapabilityFactsV1 = (value: unknown): value is EnvironmentCapabilityFactsV1 => {
   if (
-    !hasSafeContainerShape(value, 0, new Set<object>(), true) ||
+    !hasSafeContainerShape(value, 0, new Set<object>(), true, ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactItems) ||
     !isRecord(value) ||
     !hasExactKeys(value, [
       'schemaVersion',
@@ -302,7 +304,7 @@ export const isEnvironmentCapabilityFactsV1 = (value: unknown): value is Environ
     !isCanonicalUtcTimestamp(value.observedAt) ||
     !isEnvironmentCoverageStateV1(value.coverage) ||
     !Array.isArray(value.sections) ||
-    value.sections.length > 10
+    value.sections.length > ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactSections
   )
     return false;
   let factCount = 0;
@@ -333,9 +335,9 @@ export const isEnvironmentCapabilityFactsV1 = (value: unknown): value is Environ
     )
       return false;
     factCount += list.items.length;
-    if (factCount > 50) return false;
+    if (factCount > ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactItems) return false;
   }
-  return utf8ByteLength(JSON.stringify(value)) <= 32 * 1024;
+  return utf8ByteLength(JSON.stringify(value)) <= ENVIRONMENT_CONTRACT_LIMITS_V1.capabilityFactsBytes;
 };
 const isCapabilityContinuationReference = (value: unknown, scope: EnvironmentCapabilityScopeV1): boolean => {
   const artifact = parseEnvironmentLogicalArtifactReferenceV1(value);
