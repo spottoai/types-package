@@ -6,6 +6,9 @@ import {
   ALERT_INVESTIGATION_TIMELINE_SOURCES,
   ALERT_INVESTIGATION_TRIGGER_KINDS,
   ALERT_INVESTIGATION_VERDICTS,
+  ALERT_TIMELINE_FAILURE_REASONS,
+  ALERT_TIMELINE_MAX_LOOKBACK_MINUTES,
+  ALERT_TIMELINE_REQUEST_TTL_MINUTES,
   type AlertInvestigationAccess,
   type AlertInvestigationBoundClaim,
   type AlertInvestigationBoundEvidence,
@@ -13,14 +16,22 @@ import {
   type AlertInvestigationClaim,
   type AlertInvestigationEvidenceReference,
   type AlertInvestigationExecution,
+  type AlertInvestigationFeedbackInput,
   type AlertInvestigationJobRequested,
   type AlertInvestigationResult,
+  type AlertInvestigationRun,
   type AlertInvestigationStartRequest,
   type AlertInvestigationStoredResult,
   type AlertTimeline,
   type AlertTimelineChangeAttribution,
   type AlertTimelineDeploymentRun,
   type AlertTimelineEntry,
+  type AlertTimelineEngineRequest,
+  type AlertTimelineFailure,
+  type AlertTimelineJobRequested,
+  type AlertTimelineRequestRecord,
+  type AlertTimelineStoragePaths,
+  type AlertTimelineRequest,
 } from './alertInvestigation';
 import type { MonitoringReportWindow } from './contracts';
 import { isMonitoringReportAlertInstance } from './validation';
@@ -60,6 +71,81 @@ function isAlertScope(value: unknown): boolean {
 
 export function isAlertInvestigationStartRequest(value: unknown): value is AlertInvestigationStartRequest {
   return shape(value, ['scope', 'alertInstanceId']) && isAlertScope(value.scope) && id(value.alertInstanceId);
+}
+
+export function isAlertTimelineRequest(value: unknown): value is AlertTimelineRequest {
+  return (
+    shape(value, ['scope', 'alertInstanceId'], ['lookbackMinutes']) &&
+    isAlertInvestigationStartRequest({ scope: value.scope, alertInstanceId: value.alertInstanceId }) &&
+    optional(value.lookbackMinutes, minutes => count(minutes) && minutes <= ALERT_TIMELINE_MAX_LOOKBACK_MINUTES)
+  );
+}
+
+const DEPLOYMENT_INTEGRATIONS = ['github-actions', 'azure-pipelines'] as const;
+
+/** An Azure alert lives under its subscription; the identifier must name the scope the API authorized. */
+function isProviderAlertId(value: unknown, scope: Record<string, unknown>): boolean {
+  if (!isBoundedPlainText(value, 1024)) return false;
+  if (scope.providerName !== 'azure') return true;
+  return value.toLowerCase().startsWith(`/subscriptions/${String(scope.providerScopeId).toLowerCase()}/`);
+}
+
+export function isAlertTimelineEngineRequest(value: unknown): value is AlertTimelineEngineRequest {
+  return (
+    shape(value, ['companyId', 'scope', 'providerAlertId', 'window', 'visibility']) &&
+    id(value.companyId) &&
+    isAlertScope(value.scope) &&
+    isProviderAlertId(value.providerAlertId, value.scope as Record<string, unknown>) &&
+    window(value.window) &&
+    shape(value.visibility, ['changeDetail', 'deploymentIntegrations']) &&
+    typeof value.visibility.changeDetail === 'boolean' &&
+    list(value.visibility.deploymentIntegrations, DEPLOYMENT_INTEGRATIONS.length, (integration): integration is string =>
+      oneOf(integration, DEPLOYMENT_INTEGRATIONS)
+    ) &&
+    new Set(value.visibility.deploymentIntegrations).size === value.visibility.deploymentIntegrations.length
+  );
+}
+
+const STAGES = ['timeline', 'specialists', 'synthesis', 'critique'] as const;
+const resultReference = (value: unknown): boolean => shape(value, ['runId', 'revision']) && id(value.runId) && text(value.revision);
+
+export function isAlertInvestigationRun(value: unknown): value is AlertInvestigationRun {
+  if (!isPlainRecord(value)) return false;
+  const base = ['runId', 'admittedAtUtc', 'trigger', 'state'];
+  const optionalKeys = ['alertInstanceId', 'scope'];
+  const stateKeys: Record<string, string[]> = {
+    queued: [],
+    running: ['stage'],
+    completed: ['completedAtUtc', 'result'],
+    failed: ['completedAtUtc', 'reasonCode'],
+    cancelled: ['completedAtUtc', 'reasonCode'],
+  };
+  const extra = typeof value.state === 'string' ? stateKeys[value.state] : undefined;
+  if (!extra || !shape(value, [...base, ...extra], optionalKeys)) return false;
+  const alertBound =
+    value.alertInstanceId === undefined && value.scope === undefined
+      ? true
+      : isAlertInvestigationStartRequest({ scope: value.scope, alertInstanceId: value.alertInstanceId });
+  return (
+    id(value.runId) &&
+    isIsoUtcTimestamp(value.admittedAtUtc) &&
+    oneOf(value.trigger, ALERT_INVESTIGATION_TRIGGER_KINDS) &&
+    alertBound &&
+    (value.state !== 'running' || oneOf(value.stage, STAGES)) &&
+    (value.completedAtUtc === undefined || (isIsoUtcTimestamp(value.completedAtUtc) && value.completedAtUtc >= value.admittedAtUtc)) &&
+    (value.state !== 'completed' || resultReference(value.result)) &&
+    (value.reasonCode === undefined || id(value.reasonCode))
+  );
+}
+
+export function isAlertInvestigationFeedbackInput(value: unknown): value is AlertInvestigationFeedbackInput {
+  return (
+    shape(value, ['result', 'decision'], ['actualCause']) &&
+    resultReference(value.result) &&
+    oneOf(value.decision, ['confirmed', 'corrected']) &&
+    // A confirmation agrees with the result; only a correction names another cause.
+    (value.actualCause === undefined || (value.decision === 'corrected' && isBoundedPlainText(value.actualCause, 1200)))
+  );
 }
 
 export function isAlertInvestigationJobRequested(value: unknown): value is AlertInvestigationJobRequested {
@@ -268,6 +354,38 @@ export function isAlertTimeline(value: unknown): value is AlertTimeline {
     isBoundedRows(value.entries, 500, isTimelineEntry) &&
     new Set(value.entries.rows.map(entry => entry.id)).size === value.entries.rows.length
   );
+}
+
+export function isAlertTimelineJobRequested(value: unknown): value is AlertTimelineJobRequested {
+  return shape(value, ['companyId', 'scope', 'requestId']) && id(value.companyId) && isAlertScope(value.scope) && id(value.requestId);
+}
+
+export function isAlertTimelineRequestRecord(value: unknown): value is AlertTimelineRequestRecord {
+  if (
+    !shape(value, ['requestId', 'admittedAtUtc', 'expiresAtUtc', 'request']) ||
+    !id(value.requestId) ||
+    !isIsoUtcTimestamp(value.admittedAtUtc) ||
+    !isIsoUtcTimestamp(value.expiresAtUtc)
+  )
+    return false;
+  const lifetime = Date.parse(value.expiresAtUtc) - Date.parse(value.admittedAtUtc);
+  return lifetime > 0 && lifetime <= ALERT_TIMELINE_REQUEST_TTL_MINUTES * 60_000 && isAlertTimelineEngineRequest(value.request);
+}
+
+export function isAlertTimelineFailure(value: unknown): value is AlertTimelineFailure {
+  return (
+    shape(value, ['requestId', 'failedAtUtc', 'reasonCode']) &&
+    id(value.requestId) &&
+    isIsoUtcTimestamp(value.failedAtUtc) &&
+    oneOf(value.reasonCode, ALERT_TIMELINE_FAILURE_REASONS)
+  );
+}
+
+/** Paths in the `azure-conformed` container under the company's alert investigation area. Throws on unsafe identifiers. */
+export function alertTimelineStoragePaths(job: Pick<AlertTimelineJobRequested, 'companyId' | 'requestId'>): AlertTimelineStoragePaths {
+  if (!id(job.companyId) || !id(job.requestId)) throw new Error('Invalid alert timeline identity.');
+  const prefix = `companies/${job.companyId}/alert-investigations/timelines/${job.requestId}`;
+  return { request: `${prefix}/request.json`, timeline: `${prefix}/timeline.json`, failure: `${prefix}/failure.json` };
 }
 
 function isEvidenceReference(value: unknown, bound: boolean): value is AlertInvestigationEvidenceReference {

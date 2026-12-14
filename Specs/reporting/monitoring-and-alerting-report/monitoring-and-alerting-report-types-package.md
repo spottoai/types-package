@@ -480,6 +480,20 @@ feature. No producer or reader uses them yet.
   capability grants with their scope and access, and read, row, byte, model
   call and elapsed-time limits. A start response returns a new run or the
   existing run's identity and stage, never its evidence.
+  `AlertInvestigationRun` can carry the alert instance and scope, always
+  together, so earlier runs of one alert can be listed and resumed;
+  `isAlertInvestigationRun` checks each state's fields and that a stage is
+  known.
+- **Timeline request.** `AlertTimelineRequest` adds an optional
+  `lookbackMinutes` to the start request: whole minutes before the first
+  firing, 120 by default (`ALERT_TIMELINE_DEFAULT_LOOKBACK_MINUTES`) and at
+  most 1440 (`ALERT_TIMELINE_MAX_LOOKBACK_MINUTES`). The API turns it into an
+  `AlertTimelineEngineRequest` for the provider engine: the company, the
+  scope and provider alert identifier the API resolved, the window, and what
+  the reader may see (change actors and operation details, and the connected
+  deployment integrations visible to them). It never carries the opaque
+  Portal identifier or a client-chosen scope, and an Azure alert identifier
+  must sit under the authorized subscription.
 - **Timeline.** `AlertTimeline` reports coverage per source (alert history,
   activity, configuration history, GitHub Actions, Azure Pipelines, resource
   and service health, relationships graph, approved windows and Monitoring
@@ -494,7 +508,9 @@ feature. No producer or reader uses them yet.
   only evidence present in it. When the verdict is withheld it carries a
   `restrictedConclusion` naming the missing access requirements.
   `AlertInvestigationFeedback` records the engineer's confirmation or
-  correction separately from the result.
+  correction separately from the result. Clients submit
+  `AlertInvestigationFeedbackInput` (the result, the decision and, only with
+  a correction, the actual cause); the server adds who recorded it and when.
 
 ## Publication and compatibility
 
