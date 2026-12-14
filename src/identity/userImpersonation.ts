@@ -48,3 +48,19 @@ export interface UserImpersonationContext {
   impersonatedByUserId: string;
   impersonatedByDisplayName: string;
 }
+
+/** Why the signed-in administrator may not impersonate a listed user. Never `impersonation_header_invalid`. */
+export type UserImpersonationEligibilityReason = Exclude<UserImpersonationRefusalCode, 'impersonation_header_invalid'>;
+
+/** Whether impersonating one user would be accepted now, decided by the same rules as an impersonated request. */
+export type UserImpersonationEligibility = { allowed: true } | { allowed: false; reason: UserImpersonationEligibilityReason };
+
+/** `POST /companies/{companyId}/users/impersonation-eligibility`: the users a Users page shows, in one request. */
+export interface UserImpersonationEligibilityRequest {
+  users: Array<{ userId: string; email: string }>;
+}
+
+export interface UserImpersonationEligibilityResponse {
+  /** Keyed by user ID, as sent (trimmed and lowercased). */
+  users: Record<string, UserImpersonationEligibility>;
+}
