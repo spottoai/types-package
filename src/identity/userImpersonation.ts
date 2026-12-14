@@ -52,8 +52,31 @@ export interface UserImpersonationContext {
 /** Why the signed-in administrator may not impersonate a listed user. Never `impersonation_header_invalid`. */
 export type UserImpersonationEligibilityReason = Exclude<UserImpersonationRefusalCode, 'impersonation_header_invalid'>;
 
+/** A company named in a refusal. Only ever one the administrator can already see. */
+export interface UserImpersonationEligibilityCompany {
+  companyId: string;
+  companyName: string;
+}
+
+/**
+ * Why, for this user in particular, so the portal can say it plainly. It never names a company or role the
+ * administrator cannot already see; counts are safe to show.
+ */
+export interface UserImpersonationRefusalDetail {
+  /** `impersonation_not_allowed`: how many of the user's companies the rules looked at. */
+  companyCount?: number;
+  /** `impersonation_not_allowed`: how many of those do not let this administrator impersonate. */
+  blockedCompanyCount?: number;
+  /** `impersonation_not_allowed`: the blocking companies the administrator can see (possibly fewer than the count). */
+  visibleBlockedCompanies?: UserImpersonationEligibilityCompany[];
+  /** `impersonation_target_unavailable`: the access the administrator cannot give, when they can see its company. */
+  ungrantableRole?: { roleName: string; company: UserImpersonationEligibilityCompany };
+}
+
 /** Whether impersonating one user would be accepted now, decided by the same rules as an impersonated request. */
-export type UserImpersonationEligibility = { allowed: true } | { allowed: false; reason: UserImpersonationEligibilityReason };
+export type UserImpersonationEligibility =
+  | { allowed: true }
+  | { allowed: false; reason: UserImpersonationEligibilityReason; detail?: UserImpersonationRefusalDetail };
 
 /** `POST /companies/{companyId}/users/impersonation-eligibility`: the users a Users page shows, in one request. */
 export interface UserImpersonationEligibilityRequest {
