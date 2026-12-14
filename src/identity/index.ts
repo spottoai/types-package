@@ -1,2 +1,3 @@
 export * from './apikey';
 export * from './microsoftSignInAdminConsent';
+export * from './userImpersonation';

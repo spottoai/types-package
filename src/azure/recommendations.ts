@@ -1,5 +1,6 @@
 import type { Comment, CommentScope, RecommendationHistory } from './recommendationState';
 import type { ProviderScope } from '../common/provider';
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
 export * from './benefitAssessmentAdmission';
 export * from './reportAssessmentBindings';
 export type { CommitmentUnusedValueEvidence, CommitmentUnusedValueContext } from './commitmentUnusedValue';
@@ -833,7 +834,7 @@ export interface ShareRecommendationRequest extends RecommendationActionRequest 
 
 export type RecommendationActionTargetSelection = 'selectedResources' | 'allAffectedResources';
 
-export interface RecommendationActionRequest extends ProviderScope {
+export interface RecommendationActionRequest extends ProviderScope, ImpersonationAttribution {
   /** `providerScope` maps to subscription identity for Azure providers. */
   scope?: CommentScope;
   /** Optional cloud-account identity enriched by trusted server-side callers before queue publish. */
@@ -849,6 +850,7 @@ export interface RecommendationActionRequest extends ProviderScope {
   targetSelection?: RecommendationActionTargetSelection;
   resourceGroupName?: string;
   companyId: string;
+  /** Actor fields, including the inherited `impersonatedByUserId`, are set by the API from the verified identity. */
   byUserId?: string;
   byUserDisplayName?: string;
 }

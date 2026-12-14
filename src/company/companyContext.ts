@@ -1,4 +1,5 @@
 import type { ProviderScope } from '../common/provider';
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
 import type { CompanyNoteContextCategory } from './companyNotes';
 
 export const COMPANY_CONTEXT_SCHEMA_VERSION = 1 as const;
@@ -81,7 +82,7 @@ export interface CompanyContextFacets {
 
 /** Server-attributed audit actor, never an authorization grant or a caller-supplied mutation field. */
 export type CompanyContextActor =
-  | { kind: 'user'; userId: string; displayName?: string }
+  | ({ kind: 'user'; userId: string; displayName?: string } & ImpersonationAttribution)
   | { kind: 'service'; serviceId: string; displayName?: string };
 
 export interface CompanyContextExcerpt {

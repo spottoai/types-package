@@ -1,3 +1,5 @@
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
+
 export const COMPANY_NOTE_SCHEMA_VERSION = 1 as const;
 export const COMPANY_NOTES_FEATURE_KEY = 'company_notes' as const;
 export const COMPANY_NOTES_VIEW_PERMISSION_KEY = 'company_notes.view' as const;
@@ -113,7 +115,8 @@ export interface CompanyNoteStructuredContextContent {
 
 export type CompanyNoteContent = CompanyNoteTipTapContent | CompanyNoteStructuredContextContent;
 
-export interface CompanyNoteAuditFields {
+/** `impersonatedByUserId` belongs to the latest write that set these fields or `deletedByUserId`. */
+export interface CompanyNoteAuditFields extends ImpersonationAttribution {
   createdAt: string;
   createdByUserId?: string;
   createdByDisplayName?: string;

@@ -3,6 +3,7 @@ import type { AutotaskShareOverrides } from '../integrations/autotask';
 import type { AzureDevOpsShareOverrides } from '../integrations/azureDevOps';
 import type { GitHubShareOverrides } from '../integrations/github';
 import type { HaloRoutingOverrides } from '../integrations/halo';
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
 import type { MonitoringDeliveryReceipt, MonitoringDeliveryReceiptInput, MonitoringPriorityVerification, MonitoringVerifiedPriority } from '../reporting/monitoring/workflow';
 
 export const WORK_ITEM_LANES = ['prioritized', 'todo', 'in-progress', 'completed'] as const;
@@ -185,7 +186,7 @@ export interface WorkItemShareProjection {
   sourceLabel?: string;
 }
 
-export interface WorkItemShareQueueMessage extends ShareWorkItemRequest {
+export interface WorkItemShareQueueMessage extends ShareWorkItemRequest, ImpersonationAttribution {
   action: 'share';
   entity: 'work-item';
   companyId: string;

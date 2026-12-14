@@ -15,6 +15,7 @@ import type {
 } from '../accounts/accounts.js';
 import type { CompanyLifecycle } from '../company/company.js';
 import type { WorkflowTracingOptions } from '../common/workflowTracing.js';
+import type { ImpersonationAttribution } from '../identity/userImpersonation.js';
 export type { WorkflowTracingOptions } from '../common/workflowTracing.js';
 
 export interface SubscriptionSyncRequest {
@@ -271,7 +272,7 @@ export interface ActionExecutionSource {
   desiredOutcome?: string;
 }
 
-export interface ActionExecutionRequestMessage extends RequestMessage {
+export interface ActionExecutionRequestMessage extends RequestMessage, ImpersonationAttribution {
   entity: 'actions';
   action: 'execute';
   providerName?: 'azure';
@@ -282,7 +283,7 @@ export interface ActionExecutionRequestMessage extends RequestMessage {
   source?: ActionExecutionSource;
 }
 
-export interface CreatePolicyExemptionRequestMessage extends RequestMessage, CreatePolicyExemptionRequest {
+export interface CreatePolicyExemptionRequestMessage extends RequestMessage, CreatePolicyExemptionRequest, ImpersonationAttribution {
   entity: 'governance';
   action: 'create-policy-exemption';
   schemaVersion: PolicyExemptionCommandSchemaVersion;
@@ -292,7 +293,7 @@ export interface CreatePolicyExemptionRequestMessage extends RequestMessage, Cre
   byUserId: string;
 }
 
-export interface NonGdapCloudAccountTenantSyncRequestMessage extends RequestMessage {
+export interface NonGdapCloudAccountTenantSyncRequestMessage extends RequestMessage, ImpersonationAttribution {
   entity: 'cloudaccount' | 'cloudaccounts';
   action: 'tenant-sync';
   authMode?: Exclude<CloudAccountAuthMode, 'gdap'>;
@@ -409,7 +410,7 @@ export interface AzureGdapRequestMessage extends Omit<
   authContext?: AzureGdapQueueAuthContext;
 }
 
-export interface AzureGdapCloudAccountTenantSyncRequestMessage extends AzureGdapRequestMessage {
+export interface AzureGdapCloudAccountTenantSyncRequestMessage extends AzureGdapRequestMessage, ImpersonationAttribution {
   entity: 'cloudaccount' | 'cloudaccounts';
   action: 'tenant-sync';
   byUserId?: string;
