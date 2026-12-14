@@ -181,6 +181,8 @@ export interface RecommendationAuditEventRowColumns {
    * May be missing/null for legacy rows or when identity enrichment is unavailable.
    */
   UserDisplayName?: string | null;
+  /** Administrator who was signed in when an impersonated request wrote this row. `UserId` stays the effective user. */
+  ImpersonatedByUserId?: string;
   Source: string;
   /** ISO timestamp for event creation. */
   Date: string;

@@ -51,5 +51,6 @@ export * from './ai/index';
 export * from './events/index';
 export * from './integrations/index';
 export * from './identity/index';
+export * from './identity/userImpersonation';
 export * from './features-and-permissions';
 export * from './tags/index';

@@ -1,4 +1,5 @@
 import type { ProviderName, ProviderScope } from '../common/provider';
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
 
 export type CommentScope = 'resource' | 'providerScope';
 
@@ -122,7 +123,7 @@ export type SubscriptionRecommendationStateWriteRequest = ProviderScopeRecommend
 
 export type SaveRecommendationStateRequest = ResourceRecommendationStateWriteRequest | ProviderScopeRecommendationStateWriteRequest;
 
-export interface RecommendationHistory {
+export interface RecommendationHistory extends ImpersonationAttribution {
   userId: string;
   createdAt: Date;
   /** restore means back from dismissed state */
@@ -130,7 +131,7 @@ export interface RecommendationHistory {
   reason?: string;
 }
 
-export interface Comment {
+export interface Comment extends ImpersonationAttribution {
   id: string;
   userId: string;
   userName?: string;

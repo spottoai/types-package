@@ -1,4 +1,5 @@
 import type { CustomPropertyValues } from '../customProperties';
+import type { UserImpersonationContext } from '../identity/userImpersonation';
 
 export type InviteType = 'standard' | 'trial';
 export type OnboardingIntent = 'azureDelegatedConnect';
@@ -44,6 +45,8 @@ export interface UserProfile extends BaseUser {
   marketingNotificationsEnabled: boolean;
   monthlyReportsEnabled: boolean;
   newRecommendationsNotify: boolean;
+  /** Present on `GET /me` only while the request is impersonated; the profile fields are then the target user's. */
+  impersonation?: UserImpersonationContext;
 }
 
 export interface UserInviteLink extends InviteOnboardingIntent {

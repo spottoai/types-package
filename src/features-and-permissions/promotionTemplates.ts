@@ -120,7 +120,7 @@ export interface PortalPromotionTemplateAuditSnapshot {
 
 type TemplateAuditIdentity = Pick<
   PortalFeatureSetAuditEvent,
-  'eventId' | 'companyId' | 'actorId' | 'actorDisplayName' | 'actorEmail' | 'occurredAt'
+  'eventId' | 'companyId' | 'actorId' | 'actorDisplayName' | 'actorEmail' | 'impersonatedByUserId' | 'occurredAt'
 > & {
   targetType: 'promotion_template';
   templateId: string;

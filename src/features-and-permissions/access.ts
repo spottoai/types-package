@@ -1,4 +1,5 @@
 import type { PortalPromotionTemplateRef } from './promotionTemplates';
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
 
 export type PortalPrincipalType = 'user' | 'api_key';
 
@@ -126,7 +127,7 @@ export interface PortalFeatureSetAuditSnapshot {
 }
 
 /** Append-only control-plane event. Events have no public update or delete contract. */
-export interface PortalFeatureSetAuditEvent {
+export interface PortalFeatureSetAuditEvent extends ImpersonationAttribution {
   eventId: string;
   companyId: string;
   featureSetKey: string;

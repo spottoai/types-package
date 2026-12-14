@@ -1,4 +1,5 @@
 import type { RecommendationEffortEstimateBreakdown } from './recommendations';
+import type { ImpersonationAttribution } from '../identity/userImpersonation';
 import type { AzureNativeDiscountEligibleSpendProjectionV1 } from './nativeDiscountEligibility.js';
 import type { KnownResourceGroupSpend } from '../common/knownResourceGroupSpend.js';
 
@@ -119,7 +120,7 @@ export interface GetAzureResourceNotesQuery {
   resourceId: string;
 }
 
-export interface AzureResourceNotes {
+export interface AzureResourceNotes extends ImpersonationAttribution {
   resourceId: string;
   subscriptionId: string;
   notes: AzureResourceNotesFields;
