@@ -18,21 +18,22 @@ import {
  * notifications) produce identical numbers. They never mutate stored artifacts.
  */
 
-/** Largest discount: 100% removes eligible native spend. Markups (negative values) have no lower limit. */
+/** Largest discount: 100% removes eligible native spend. */
 export const NATIVE_DISCOUNT_MAX_PERCENT = 100;
+/** Largest markup: 100% doubles eligible native spend (stored as -100). */
+export const NATIVE_MARKUP_MAX_PERCENT = 100;
 export const NATIVE_DISCOUNT_BASIS_POINTS_SCALE = 10_000;
 
 const MAX_MINOR_UNIT_SCALE = 6;
 
 /**
- * True for a finite percentage of at most 100 with at most two decimals. Negative values are
- * markups and are valid without a lower limit while their basis points stay a safe integer.
+ * True for a finite percentage from -100 (a 100% markup) to 100 (a 100% discount) with at most
+ * two decimals.
  */
 export const isValidNativeDiscountPercent = (value: unknown): value is number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-  if (value > NATIVE_DISCOUNT_MAX_PERCENT) return false;
+  if (value > NATIVE_DISCOUNT_MAX_PERCENT || value < -NATIVE_MARKUP_MAX_PERCENT) return false;
   const hundredths = value * 100;
-  if (!Number.isSafeInteger(Math.round(hundredths))) return false;
   return Math.abs(hundredths - Math.round(hundredths)) < 1e-9;
 };
 
@@ -49,9 +50,11 @@ export const toNativeDiscountBasisPoints = (percent: unknown): number | undefine
   return Object.is(basisPoints, -0) ? 0 : basisPoints;
 };
 
-/** Signed basis points: at most 10,000 (a 100% discount); negative values are markups. */
+/** Signed basis points from -10,000 (a 100% markup) to 10,000 (a 100% discount). */
 const isValidBasisPoints = (basisPoints: number): boolean =>
-  Number.isSafeInteger(basisPoints) && basisPoints <= NATIVE_DISCOUNT_BASIS_POINTS_SCALE;
+  Number.isSafeInteger(basisPoints) &&
+  basisPoints <= NATIVE_DISCOUNT_BASIS_POINTS_SCALE &&
+  basisPoints >= -(NATIVE_MARKUP_MAX_PERCENT * 100);
 
 /**
  * Applies the discount or markup to a signed native amount in integer minor units, rounding half
@@ -321,7 +324,7 @@ export const parseNativeDiscountProjectionHeader = (header: string | null | unde
   if (![...fields.keys()].every(key => key === 'status' || key === 'bps' || key === 'reason')) return undefined;
   const bps = fields.get('bps');
   // Signed: a markup is negative. Range and safe-integer checks follow in isNativeDiscountProjectionV1.
-  if (bps !== undefined && (!/^-?\d{1,16}$/u.test(bps) || /^-0+$/u.test(bps))) return undefined;
+  if (bps !== undefined && (!/^-?\d{1,5}$/u.test(bps) || /^-0+$/u.test(bps))) return undefined;
   const candidate = {
     contractVersion: NATIVE_DISCOUNT_PROJECTION_CONTRACT_V1,
     status: fields.get('status'),

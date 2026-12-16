@@ -656,6 +656,8 @@ export interface ResourceScopedRecommendation extends Recommendation {
 }
 
 export interface RecommendationResource {
+  /** UTC start of the current unattached period of this managed disk. */
+  orphanedSince?: string;
   id: string;
   name: string;
   type: string;

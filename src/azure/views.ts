@@ -100,6 +100,8 @@ export interface AzureResourcesView extends AzurePortalVersionedArtifact {
  * such as icon, description, product, serviceName
  */
 export interface AzureResourcePortalItem {
+  /** UTC start of the current unattached period, when Azure reports a reliable ownership change. */
+  orphanedSince?: string;
   /** e.g. "/subscriptions/12345678-1234-1234-1234-123456789012/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-app-service" */
   id: string;
   /** e.g. "my-app-service" */
@@ -308,6 +310,8 @@ export interface AzureResourcePluginItem {
 }
 
 export interface AzureResourcePluginItemDetailed {
+  /** UTC start of the current unattached period of a managed disk. */
+  orphanedSince?: string;
   currency: string;
   currencySymbol: string;
   location: string;
@@ -410,6 +414,7 @@ export interface VmEffectiveRateProjection {
   observedHours: number;
   observedBilledCost: number;
   currentRetailHourlyPrice: number;
+  /** Observed billed / retail, at most 1. A configured markup applied on read can raise it, to at most 2 (a 100% markup). */
   billedToRetailFactor: number;
   projectionHours: 730;
 }

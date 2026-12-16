@@ -808,8 +808,8 @@ export interface SubscriptionInfoBase extends AzureSpSetupSubscriptionReadinessF
    * 'azure-native' financial charge source.
    * A positive value is a discount (5 shows 95%); a negative value is a markup
    * (-5 shows 105%). Absent means no configured adjustment; zero is an explicit 0% setting.
-   * API writes must validate with isValidNativeDiscountPercent: at most 100 (a discount
-   * cannot exceed the charge), no lower limit for a markup, at most two decimals.
+   * API writes must validate with isValidNativeDiscountPercent: from -100 (a 100% markup)
+   * to 100 (a 100% discount), at most two decimals.
    * This is not an Azure-billed price or a cloud-engine scan input.
    */
   nativeDiscountPercent?: number;
