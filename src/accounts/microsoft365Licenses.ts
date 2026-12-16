@@ -582,6 +582,17 @@ const isUnassignedSeatAllocation = (value: unknown, terms: SeatCapacityRows): bo
     if (kind === 'through_date') return rows.slice(0, index + 1).reduce((total, row) => total + row.quantity, 0);
     return null;
   };
+  // The complete group set: every date's on_date and through_date group, then the two horizon totals, each only when
+  // its quantity is positive. Matching the count after each group is checked unique and exact rules out omitted groups.
+  let through = 0;
+  const expectedCount =
+    rows.reduce((total, row) => {
+      through += row.quantity;
+      return total + (row.quantity > 0 ? 1 : 0) + (through > 0 ? 1 : 0);
+    }, 0) +
+    (rows.some(row => row.monthlyMovementQuantity > 0) ? 1 : 0) +
+    (rows.some(row => row.longHorizonQuantity > 0) ? 1 : 0);
+  if (value.groups.length !== expectedCount) return false;
   const seen = new Set<string>();
   return value.groups.every(group => {
     if (!isRecord(group) || !count(group.quantity) || !count(group.minUnassigned) || !count(group.maxUnassigned)) return false;

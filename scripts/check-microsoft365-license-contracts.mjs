@@ -456,6 +456,8 @@ for (const [format, api] of Object.entries(formats)) {
       ['allocation without terms', documentWith('unassessed', bounds(6, 6, capacity))],
       ['widened maximum', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[0].maxUnassigned = 6; return value; })()],
       ['lowered minimum', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[2].minUnassigned = 0; return value; })()],
+      ['no groups', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups = []; return value; })()],
+      ['omitted group', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups.pop(); return value; })()],
       ['duplicate group', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); const groups = value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups; groups.push({ ...groups[0] }); return value; })()],
       ['group date outside capacity', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[0].date = '2027-03-01'; return value; })()],
       ['dated signal group', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups.at(-1).date = '2027-01-05'; return value; })()],
