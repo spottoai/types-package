@@ -3,6 +3,8 @@ import { isMicrosoft365AccountReview, type Microsoft365AccountReview } from './m
 import { isMicrosoft365PricingRevision, isMicrosoft365PricingProjection, type Microsoft365PricingProjection } from './microsoft365PricingOverrides';
 import {
   MICROSOFT_365_LICENSE_SOURCES,
+  MICROSOFT365_LICENSE_RENEWAL_ROW_LIMIT,
+  MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT,
   isMicrosoft365LicenseInsight,
   isMicrosoft365LicenseInsights,
   isMicrosoft365LicensePricing,
@@ -180,6 +182,7 @@ const LICENSE_KEYS = [
   'warningUnits',
   'suspendedUnits',
   'renewals',
+  'omittedRenewalCount',
   'commercialReview',
 ];
 /** Aggregate license evidence must not become a container for person/assignment data. */
@@ -201,7 +204,17 @@ const commercialReviewPrivacy = (value: unknown): boolean =>
   ['immediateRemoval', 'renewalReduction'].every(key => exact(value[key], ['verifiedUnits', 'monthlyCashReduction', 'effectiveAt'])) &&
   exact(value.reassignment, ['candidateUnits', 'status']) &&
   exact(value.futureAvoidance, ['verifiedMonthlyAmount', 'effectiveAt']) &&
-  list(value.referenceUnassignedMonthlyValues, 32, row => exact(row, ['amount', 'currency', 'basis']));
+  list(value.referenceUnassignedMonthlyValues, 32, row => exact(row, ['amount', 'currency', 'basis'])) &&
+  (value.commercialTerms === 'unassessed' ||
+    (exact(value.commercialTerms, ['observedAt', 'capacityByDate', 'undatedQuantity']) &&
+      list(value.commercialTerms.capacityByDate, MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT, row =>
+        exact(row, ['date', 'quantity', 'contractCount', 'monthlyMovementQuantity', 'nearHorizonQuantity', 'longHorizonQuantity'])
+      ))) &&
+  (value.unassignedAllocationToSubscriptions === 'unassessed' ||
+    (exact(value.unassignedAllocationToSubscriptions, ['basis', 'enabledUnits', 'unassignedUnits', 'groups']) &&
+      list(value.unassignedAllocationToSubscriptions.groups, MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT * 2 + 2, row =>
+        exact(row, ['kind', 'date', 'quantity', 'minUnassigned', 'maxUnassigned'])
+      )));
 const PRICING_KEYS = [
   'nonSavingDowngradeEdges',
   'projection',
@@ -489,8 +502,19 @@ export function isMicrosoft365LicenseSummaryView(value: unknown): value is Micro
         optional(row.commercialReview, commercialReviewPrivacy) &&
         optional(row.capabilities, productCapabilitiesPrivacy) &&
         optional(row.renewals, renewals =>
-          list(renewals, 32, renewal =>
-            exact(renewal, ['status', 'isTrial', 'totalLicenses', 'nextLifecycleDateTime', 'sourceSubscriptionId', 'createdDateTime', 'observedAt'])
+          list(renewals, MICROSOFT365_LICENSE_RENEWAL_ROW_LIMIT, renewal =>
+            exact(renewal, [
+              'status',
+              'isTrial',
+              'totalLicenses',
+              'nextLifecycleDateTime',
+              'sourceSubscriptionId',
+              'createdDateTime',
+              'observedAt',
+              'lifecycleDateState',
+              'lifecycleSignal',
+              'lifecycleMovementMonths',
+            ])
           )
         )
     ) ||

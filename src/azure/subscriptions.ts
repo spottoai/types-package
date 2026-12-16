@@ -77,7 +77,7 @@ export interface SubscriptionScope extends ProviderScopeContext {
   icon?: string;
   subscriptionType?: SubscriptionType;
   monitoringImportance?: number;
-  /** Company-configured discount on native (non-Marketplace) charges; see SubscriptionInfoBase. */
+  /** Company-configured discount (positive) or markup (negative) on native (non-Marketplace) charges; see SubscriptionInfoBase. */
   nativeDiscountPercent?: SubscriptionInfoBase['nativeDiscountPercent'];
   status?: string;
   statusLabel?: string;

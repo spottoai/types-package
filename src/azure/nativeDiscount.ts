@@ -7,41 +7,56 @@ import {
 } from './financialChargePolicy.js';
 
 /**
- * Configured native discount (subscription `nativeDiscountPercent`), applied on read.
+ * Configured native discount or markup (subscription `nativeDiscountPercent`), applied on read.
  *
+ * A positive percentage is a discount and a negative percentage is a markup: the factor is
+ * always `1 − percent / 100`, so 5 shows 95% and -5 shows 105% of eligible native spend.
  * "Native" means the cloud provider's own charges (for Azure, the `azure-native`
- * financial charge source). Marketplace and unknown-source amounts are never
- * discounted. These functions are the single implementation of the arithmetic, so
- * the API read projection and any evaluation path (cost alerts, budgets,
+ * financial charge source). Marketplace, unknown-source and commitment (Reservation and
+ * SavingsPlan) amounts are never adjusted. These functions are the single implementation of
+ * the arithmetic, so the API read projection and any evaluation path (cost alerts, budgets,
  * notifications) produce identical numbers. They never mutate stored artifacts.
  */
 
+/** Largest discount: 100% removes eligible native spend. Markups (negative values) have no lower limit. */
 export const NATIVE_DISCOUNT_MAX_PERCENT = 100;
 export const NATIVE_DISCOUNT_BASIS_POINTS_SCALE = 10_000;
 
 const MAX_MINOR_UNIT_SCALE = 6;
 
-/** True for a finite percentage from 0 to 100 inclusive with at most two decimals. */
+/**
+ * True for a finite percentage of at most 100 with at most two decimals. Negative values are
+ * markups and are valid without a lower limit while their basis points stay a safe integer.
+ */
 export const isValidNativeDiscountPercent = (value: unknown): value is number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-  if (value < 0 || value > NATIVE_DISCOUNT_MAX_PERCENT) return false;
+  if (value > NATIVE_DISCOUNT_MAX_PERCENT) return false;
   const hundredths = value * 100;
+  if (!Number.isSafeInteger(Math.round(hundredths))) return false;
   return Math.abs(hundredths - Math.round(hundredths)) < 1e-9;
 };
 
+/** True for a configured markup (a negative percentage). */
+export const isNativeMarkupPercent = (value: unknown): value is number => isValidNativeDiscountPercent(value) && value < 0;
+
 /**
- * Converts a configured percentage to integer basis points (5.25 -> 525).
- * Returns undefined when the value is absent or invalid; callers then apply no discount.
+ * Converts a configured percentage to integer basis points (5.25 -> 525, markup -5 -> -500).
+ * Returns undefined when the value is absent or invalid; callers then apply no adjustment.
  */
-export const toNativeDiscountBasisPoints = (percent: unknown): number | undefined =>
-  isValidNativeDiscountPercent(percent) ? Math.round(percent * 100) : undefined;
+export const toNativeDiscountBasisPoints = (percent: unknown): number | undefined => {
+  if (!isValidNativeDiscountPercent(percent)) return undefined;
+  const basisPoints = Math.round(percent * 100);
+  return Object.is(basisPoints, -0) ? 0 : basisPoints;
+};
 
+/** Signed basis points: at most 10,000 (a 100% discount); negative values are markups. */
 const isValidBasisPoints = (basisPoints: number): boolean =>
-  Number.isSafeInteger(basisPoints) && basisPoints >= 0 && basisPoints <= NATIVE_DISCOUNT_BASIS_POINTS_SCALE;
+  Number.isSafeInteger(basisPoints) && basisPoints <= NATIVE_DISCOUNT_BASIS_POINTS_SCALE;
 
 /**
- * Applies the discount to a signed native amount in integer minor units, rounding half away
- * from zero once. Credits and refunds receive the same factor. Returns undefined for invalid input.
+ * Applies the discount or markup to a signed native amount in integer minor units, rounding half
+ * away from zero once. Credits and refunds receive the same factor. Returns undefined for invalid
+ * input or a result outside the safe integer range.
  */
 export const applyNativeDiscountMinorUnits = (nativeMinorUnits: number, basisPoints: number): number | undefined => {
   if (!Number.isSafeInteger(nativeMinorUnits) || !isValidBasisPoints(basisPoints)) return undefined;
@@ -51,6 +66,7 @@ export const applyNativeDiscountMinorUnits = (nativeMinorUnits: number, basisPoi
   const magnitude = negative ? -product : product;
   const rounded = (magnitude + scale / 2n) / scale;
   const result = Number(negative ? -rounded : rounded);
+  if (!Number.isSafeInteger(result)) return undefined;
   return Object.is(result, -0) ? 0 : result;
 };
 
@@ -227,7 +243,7 @@ export type NativeDiscountProjectionReasonV1 =
 export interface NativeDiscountProjectionV1 {
   contractVersion: typeof NATIVE_DISCOUNT_PROJECTION_CONTRACT_V1;
   status: NativeDiscountProjectionStatusV1;
-  /** Integer basis points applied (525 = 5.25%). Present for `applied` and `partial`. */
+  /** Integer basis points applied (525 = 5.25% discount, -500 = 5% markup). Present for `applied` and `partial`. */
   basisPoints?: number;
   /** Required for `unavailable`; optional explanation for `partial`. */
   reason?: NativeDiscountProjectionReasonV1;
@@ -304,7 +320,8 @@ export const parseNativeDiscountProjectionHeader = (header: string | null | unde
   }
   if (![...fields.keys()].every(key => key === 'status' || key === 'bps' || key === 'reason')) return undefined;
   const bps = fields.get('bps');
-  if (bps !== undefined && !/^\d{1,5}$/u.test(bps)) return undefined;
+  // Signed: a markup is negative. Range and safe-integer checks follow in isNativeDiscountProjectionV1.
+  if (bps !== undefined && (!/^-?\d{1,16}$/u.test(bps) || /^-0+$/u.test(bps))) return undefined;
   const candidate = {
     contractVersion: NATIVE_DISCOUNT_PROJECTION_CONTRACT_V1,
     status: fields.get('status'),

@@ -17,6 +17,7 @@ export * from './accounts/microsoft365Optimization';
 export * from './accounts/microsoft365OptimizationValidation';
 export * from './accounts/microsoft365OptimizationManagement';
 export * from './accounts/microsoft365OptimizationManagementValidation';
+export * from './accounts/microsoft365LifecycleHistory';
 export * from './accounts/microsoft365LicensePortal';
 export * from './accounts/microsoft365AccountReview';
 export * from './accounts/microsoft365LicenseContext';

@@ -806,8 +806,10 @@ export interface SubscriptionInfoBase extends AzureSpSetupSubscriptionReadinessF
    * (native) charges wherever spend and savings are shown, including historical
    * periods. Marketplace charges are excluded. For Azure, native means the
    * 'azure-native' financial charge source.
-   * Absent means no configured discount; zero is an explicit 0% setting.
-   * API writes must validate a value from 0 to 100 with at most two decimals.
+   * A positive value is a discount (5 shows 95%); a negative value is a markup
+   * (-5 shows 105%). Absent means no configured adjustment; zero is an explicit 0% setting.
+   * API writes must validate with isValidNativeDiscountPercent: at most 100 (a discount
+   * cannot exceed the charge), no lower limit for a markup, at most two decimals.
    * This is not an Azure-billed price or a cloud-engine scan input.
    */
   nativeDiscountPercent?: number;

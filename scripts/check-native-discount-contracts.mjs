@@ -6,6 +6,7 @@ import {
   isAzureNativeSpendFullyDiscountEligible,
   applyNativeDiscountToNativeAmount,
   isValidNativeDiscountPercent,
+  isNativeMarkupPercent,
   projectDecompositionTreeSourceBasisMinorUnits,
   projectFinancialChargeSpendBasisMinorUnits,
   projectNativeDiscountSourceMinorUnits,
@@ -19,14 +20,23 @@ import {
 } from '../dist/index.js';
 
 // Setting validation and basis points.
-for (const valid of [0, 5, 5.25, 12.5, 100]) assert.equal(isValidNativeDiscountPercent(valid), true, `${valid} is valid`);
-for (const invalid of [-1, 100.01, 5.255, Number.NaN, Number.POSITIVE_INFINITY, '5', null, undefined]) {
+for (const valid of [0, 5, 5.25, 12.5, 100, -1, -5, -5.25, -100, -250.5, -10_000]) {
+  assert.equal(isValidNativeDiscountPercent(valid), true, `${valid} is valid`);
+}
+for (const invalid of [100.01, 5.255, -5.255, -1e15, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '5', '-5', null, undefined]) {
   assert.equal(isValidNativeDiscountPercent(invalid), false, `${String(invalid)} is invalid`);
 }
 assert.equal(toNativeDiscountBasisPoints(5.25), 525);
 assert.equal(toNativeDiscountBasisPoints(0.29), 29);
 assert.equal(toNativeDiscountBasisPoints(100), 10_000);
 assert.equal(toNativeDiscountBasisPoints(undefined), undefined);
+assert.equal(toNativeDiscountBasisPoints(-5), -500, 'a markup is negative basis points');
+assert.equal(toNativeDiscountBasisPoints(-0.29), -29);
+assert.ok(Object.is(toNativeDiscountBasisPoints(-0), 0), 'no negative zero basis points');
+assert.equal(isNativeMarkupPercent(-5), true);
+assert.equal(isNativeMarkupPercent(0), false);
+assert.equal(isNativeMarkupPercent(5), false);
+assert.equal(isNativeMarkupPercent(-5.255), false);
 
 // Rounding: half away from zero, once, signed.
 assert.equal(applyNativeDiscountMinorUnits(10_000, 500), 9_500);
@@ -38,6 +48,23 @@ assert.equal(applyNativeDiscountMinorUnits(12_345, 0), 12_345, '0% is identity')
 assert.equal(applyNativeDiscountMinorUnits(12_345, 10_000), 0, '100% removes native spend');
 assert.equal(applyNativeDiscountMinorUnits(-1, 10_000), 0, 'no negative zero');
 assert.equal(applyNativeDiscountMinorUnits(100, 10_001), undefined);
+// Markups: the same factor (10000 - bps) / 10000 with negative basis points.
+assert.equal(applyNativeDiscountMinorUnits(10_000, -500), 10_500, '5% markup');
+assert.equal(applyNativeDiscountMinorUnits(-1_000, -500), -1_050, 'credits receive the same markup');
+assert.equal(applyNativeDiscountMinorUnits(1, -5_000), 2, '1.5 rounds away from zero');
+assert.equal(applyNativeDiscountMinorUnits(-1, -5_000), -2, '-1.5 rounds away from zero');
+assert.equal(applyNativeDiscountMinorUnits(12_345, -10_000), 24_690, '100% markup doubles');
+assert.equal(applyNativeDiscountMinorUnits(100, -250_000), 2_600, '2500% markup');
+assert.equal(applyNativeDiscountMinorUnits(Number.MAX_SAFE_INTEGER, -500), undefined, 'unsafe result');
+assert.equal(applyNativeDiscountMinorUnits(4_207_264, -500), 4_417_627, 'NZD 42,072.64 + 5% = NZD 44,176.27');
+assert.equal(
+  projectNativeDiscountSourceMinorUnits(
+    { nativeMinorUnits: 10_000, nativeDiscountEligibleMinorUnits: 8_000, marketplaceMinorUnits: 3_000, unknownMinorUnits: 100 },
+    -500
+  ),
+  13_500,
+  'markup touches only eligible native: 2,000 excluded + 8,400 + 3,000 Marketplace + 100 unknown'
+);
 assert.equal(applyNativeDiscountMinorUnits(100.5, 500), undefined);
 
 // SMX definition-of-done vector: NZD 42,072.64 native at 5% -> 39,969.01.
@@ -242,6 +269,8 @@ assert.equal(
 assert.equal(isNativeDiscountProjectionV1({ contractVersion: v, status: 'unavailable', reason: 'owner-unresolved' }), true);
 assert.equal(isNativeDiscountProjectionV1({ contractVersion: v, status: 'unavailable' }), false, 'unavailable needs a reason');
 assert.equal(isNativeDiscountProjectionV1({ contractVersion: v, status: 'applied', basisPoints: 10_001 }), false);
+assert.equal(isNativeDiscountProjectionV1({ contractVersion: v, status: 'applied', basisPoints: -500 }), true, 'markup metadata');
+assert.equal(isNativeDiscountProjectionV1({ contractVersion: v, status: 'applied', basisPoints: -5.5 }), false);
 assert.equal(isNativeDiscountProjectionV1({ contractVersion: v, status: 'applied', basisPoints: 500, extra: true }), false, 'exact fields');
 
 // Header round trip.
@@ -255,6 +284,13 @@ assert.deepEqual(parseNativeDiscountProjectionHeader('v1; status=partial; bps=50
   reason: 'unknown-source',
 });
 assert.deepEqual(parseNativeDiscountProjectionHeader('v1; status=none'), { contractVersion: v, status: 'none' });
+assert.equal(formatNativeDiscountProjectionHeader({ contractVersion: v, status: 'applied', basisPoints: -500 }), 'v1; status=applied; bps=-500');
+assert.deepEqual(parseNativeDiscountProjectionHeader('v1; status=applied; bps=-500'), { contractVersion: v, status: 'applied', basisPoints: -500 });
+assert.deepEqual(parseNativeDiscountProjectionHeader('v1; status=applied; bps=-250000'), {
+  contractVersion: v,
+  status: 'applied',
+  basisPoints: -250_000,
+});
 for (const invalid of [
   undefined,
   null,
@@ -262,6 +298,9 @@ for (const invalid of [
   'v2; status=none',
   'v1; status=applied',
   'v1; status=applied; bps=5.25',
+  'v1; status=applied; bps=-0',
+  'v1; status=applied; bps=10001',
+  'v1; status=applied; bps=-99999999999999999',
   'v1; status=none; status=none',
   'v1; status=applied; bps=500; extra=1',
 ]) {

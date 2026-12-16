@@ -364,6 +364,202 @@ for (const [format, api] of Object.entries(formats)) {
       assert.equal(api.isMicrosoft365LicenseSummaryView(invalid), false, 'semantic validation remains strict');
     }
   });
+  test(`${format}: contract capacity and unassigned allocation bounds are recomputed, paired and private`, () => {
+    // Two contracts, one seat on 5 Jan (monthly movement) and five on 25 Jan (near horizon), all six seats unassigned.
+    const bounds = (enabled, unassigned, capacity) => {
+      const groups = [];
+      let through = 0;
+      for (const row of capacity) {
+        through += row.quantity;
+        for (const [kind, quantity] of [
+          ['on_date', row.quantity],
+          ['through_date', through],
+        ])
+          groups.push({ kind, date: row.date, quantity, minUnassigned: Math.max(0, unassigned - (enabled - quantity)), maxUnassigned: Math.min(unassigned, quantity) });
+      }
+      for (const [kind, key] of [
+        ['monthly_movement', 'monthlyMovementQuantity'],
+        ['long_horizon', 'longHorizonQuantity'],
+      ]) {
+        const quantity = capacity.reduce((total, row) => total + row[key], 0);
+        if (quantity) groups.push({ kind, date: null, quantity, minUnassigned: Math.max(0, unassigned - (enabled - quantity)), maxUnassigned: Math.min(unassigned, quantity) });
+      }
+      return { basis: 'interchangeable_stock_bounds', enabledUnits: enabled, unassignedUnits: unassigned, groups };
+    };
+    const capacity = [
+      { date: '2027-01-05', quantity: 1, contractCount: 1, monthlyMovementQuantity: 1, nearHorizonQuantity: 0, longHorizonQuantity: 0 },
+      { date: '2027-01-25', quantity: 5, contractCount: 1, monthlyMovementQuantity: 0, nearHorizonQuantity: 5, longHorizonQuantity: 0 },
+    ];
+    const documentWith = (terms, allocation, units = { enabledUnits: 6, consumedUnits: 0, unallocatedUnits: 6 }) => {
+      const document = splitSummary();
+      Object.assign(document.licenses[0], units);
+      document.licenses[0].commercialReview = {
+        observedAt: '2026-12-16T00:00:00Z',
+        candidateUnassignedUnits: units.unallocatedUnits,
+        recentStockReview: 'not-indicated',
+        retainedEntitlements: 'unassessed',
+        accountPurposeAndAssignmentPaths: 'unassessed',
+        commercialTerms: terms,
+        unassignedAllocationToSubscriptions: allocation,
+        immediateRemoval: { verifiedUnits: null, monthlyCashReduction: null, effectiveAt: null },
+        reassignment: { candidateUnits: units.unallocatedUnits, status: 'owner-validation-required' },
+        futureAvoidance: { verifiedMonthlyAmount: null, effectiveAt: null },
+        renewalReduction: { verifiedUnits: null, monthlyCashReduction: null, effectiveAt: null },
+        referenceUnassignedMonthlyValues: [],
+      };
+      return document;
+    };
+    const terms = { observedAt: '2026-12-16T00:00:00Z', capacityByDate: capacity, undatedQuantity: 0 };
+    const valid = documentWith(terms, bounds(6, 6, capacity));
+    assert.equal(api.isMicrosoft365LicenseSummaryView(valid), true);
+    assert.equal(valid.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[0].maxUnassigned, 1, '5 Jan holds at most one seat');
+    assert.equal(api.isMicrosoft365LicenseSummaryView(documentWith('unassessed', 'unassessed')), true, 'Older reviews stay valid');
+
+    // Two unassigned across June (2) and December (2): neither date is forced to hold an unassigned seat.
+    const split = [
+      { date: '2027-06-01', quantity: 2, contractCount: 1, monthlyMovementQuantity: 0, nearHorizonQuantity: 0, longHorizonQuantity: 2 },
+      { date: '2027-12-01', quantity: 2, contractCount: 1, monthlyMovementQuantity: 0, nearHorizonQuantity: 0, longHorizonQuantity: 2 },
+    ];
+    const splitAllocation = bounds(4, 2, split);
+    assert.deepEqual(
+      splitAllocation.groups.filter(group => group.kind === 'on_date').map(group => [group.minUnassigned, group.maxUnassigned]),
+      [
+        [0, 2],
+        [0, 2],
+      ]
+    );
+    assert.equal(
+      api.isMicrosoft365LicenseSummaryView(
+        documentWith({ ...terms, capacityByDate: split }, splitAllocation, { enabledUnits: 4, consumedUnits: 2, unallocatedUnits: 2 })
+      ),
+      true
+    );
+
+    const tooManyDates = Array.from({ length: 17 }, (_, index) => ({
+      date: `2027-02-${String(index + 1).padStart(2, '0')}`,
+      quantity: 1,
+      contractCount: 1,
+      monthlyMovementQuantity: 0,
+      nearHorizonQuantity: 0,
+      longHorizonQuantity: 1,
+    }));
+    const sixteen = tooManyDates.slice(0, 16);
+    assert.equal(
+      api.isMicrosoft365LicenseSummaryView(
+        documentWith({ ...terms, capacityByDate: sixteen }, bounds(16, 0, sixteen), { enabledUnits: 16, consumedUnits: 16, unallocatedUnits: 0 })
+      ),
+      true,
+      'sixteen dates is the boundary that passes'
+    );
+    for (const [name, document] of [
+      ['terms without allocation', documentWith(terms, 'unassessed')],
+      ['allocation without terms', documentWith('unassessed', bounds(6, 6, capacity))],
+      ['widened maximum', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[0].maxUnassigned = 6; return value; })()],
+      ['lowered minimum', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[2].minUnassigned = 0; return value; })()],
+      ['duplicate group', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); const groups = value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups; groups.push({ ...groups[0] }); return value; })()],
+      ['group date outside capacity', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[0].date = '2027-03-01'; return value; })()],
+      ['dated signal group', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups.at(-1).date = '2027-01-05'; return value; })()],
+      ['descending dates', documentWith({ ...terms, capacityByDate: [...capacity].reverse() }, bounds(6, 6, capacity))],
+      ['signals not summing to quantity', documentWith({ ...terms, capacityByDate: [{ ...capacity[0], nearHorizonQuantity: 1 }, capacity[1]] }, bounds(6, 6, capacity))],
+      ['capacity not reconciling to enabled units', documentWith({ ...terms, undatedQuantity: 1 }, bounds(6, 6, capacity))],
+      ['allocation for another row', documentWith(terms, bounds(6, 6, capacity), { enabledUnits: 6, consumedUnits: 1, unallocatedUnits: 5 })],
+      ['unassigned above enabled', documentWith(terms, { ...bounds(6, 6, capacity), unassignedUnits: 7 })],
+      ['more than 16 dates', documentWith({ ...terms, capacityByDate: tooManyDates, undatedQuantity: 0 }, bounds(17, 0, tooManyDates), { enabledUnits: 17, consumedUnits: 17, unallocatedUnits: 0 })],
+      ['private capacity key', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.commercialTerms.capacityByDate[0].subscriptionId = 'private'; return value; })()],
+      ['private group key', (() => { const value = documentWith(terms, bounds(6, 6, capacity)); value.licenses[0].commercialReview.unassignedAllocationToSubscriptions.groups[0].accountId = 'private'; return value; })()],
+      ['private terms key', documentWith({ ...terms, accountIds: ['private'] }, bounds(6, 6, capacity))],
+    ])
+      assert.equal(api.isMicrosoft365LicenseSummaryView(document), false, name);
+  });
+  test(`${format}: renewal lifecycle observations are display-only, complete and consistent`, () => {
+    const renewal = (patch = {}) => ({
+      sourceSubscriptionId: 'subscription-alpha',
+      observedAt: '2026-12-16T00:00:00Z',
+      status: 'Enabled',
+      isTrial: false,
+      totalLicenses: 1,
+      nextLifecycleDateTime: '2027-01-05T00:00:00.000Z',
+      lifecycleDateState: 'future',
+      lifecycleSignal: 'monthly_movement',
+      lifecycleMovementMonths: ['2026-11', '2026-12'],
+      ...patch,
+    });
+    const withRenewals = (renewals, omittedRenewalCount) => {
+      const document = splitSummary();
+      document.licenses[0].renewals = renewals;
+      if (omittedRenewalCount !== undefined) document.licenses[0].omittedRenewalCount = omittedRenewalCount;
+      return document;
+    };
+    for (const [name, rows] of [
+      ['monthly movement', [renewal()]],
+      ['long horizon', [renewal({ nextLifecycleDateTime: '2027-06-02T00:00:00.000Z', lifecycleSignal: 'long_horizon', lifecycleMovementMonths: [] })]],
+      ['placeholder', [renewal({ nextLifecycleDateTime: '9999-12-31T00:00:00.000Z', lifecycleDateState: 'placeholder', lifecycleSignal: 'none', lifecycleMovementMonths: [] })]],
+      ['unavailable', [renewal({ nextLifecycleDateTime: null, lifecycleDateState: 'unavailable', lifecycleSignal: 'none', lifecycleMovementMonths: [] })]],
+      ['not evaluated', [{ status: 'Enabled', isTrial: false, totalLicenses: 1, nextLifecycleDateTime: null }]],
+    ]) {
+      assert.equal(api.isMicrosoft365LicenseSummaryView(withRenewals(rows)), true, name);
+      assert.equal(api.isMicrosoft365LicenseView({ ...view(), licenses: [{ ...license(), renewals: rows }] }), true, `${name} (view)`);
+    }
+    const full = Array.from({ length: 32 }, (_, index) => renewal({ sourceSubscriptionId: `subscription-${index}` }));
+    assert.equal(api.isMicrosoft365LicenseSummaryView(withRenewals(full, 1)), true, '33 contracts publish 32 rows and one omission');
+    assert.equal(api.isMicrosoft365LicenseSummaryView(withRenewals([renewal()], 0)), true);
+    for (const [name, document] of [
+      ['partial lifecycle fields', withRenewals([renewal({ lifecycleMovementMonths: undefined })])],
+      ['movement with one month', withRenewals([renewal({ lifecycleMovementMonths: ['2026-12'] })])],
+      ['movement months out of order', withRenewals([renewal({ lifecycleMovementMonths: ['2026-12', '2026-11'] })])],
+      ['months on a non-movement signal', withRenewals([renewal({ lifecycleSignal: 'near_horizon' })])],
+      ['signal on an elapsed date', withRenewals([renewal({ lifecycleDateState: 'elapsed_at_scan', lifecycleSignal: 'near_horizon', lifecycleMovementMonths: [] })])],
+      ['unavailable with a date', withRenewals([renewal({ lifecycleDateState: 'unavailable', lifecycleSignal: 'none', lifecycleMovementMonths: [] })])],
+      ['unknown signal', withRenewals([renewal({ lifecycleSignal: 'committed' })])],
+      ['private renewal key', withRenewals([renewal({ accountId: 'private' })])],
+      ['omission without a full page', withRenewals([renewal()], 1)],
+      ['negative omission', withRenewals(full, -1)],
+    ])
+      assert.equal(api.isMicrosoft365LicenseSummaryView(document), false, name);
+  });
+  test(`${format}: lifecycle history is a separate, stamped, identity-unique monthly observation`, () => {
+    const tenantId = '11111111-2222-4333-8444-555555555555';
+    const history = {
+      schema: 'microsoft-365-lifecycle-history',
+      tenantId,
+      generatedAt: '2026-12-16T02:00:00.000Z',
+      tenantSyncRunId: 'scan-one',
+      month: '2026-12',
+      ruleVersion: 'lifecycle-1',
+      observedAt: '2026-12-16T01:00:00.000Z',
+      subscriptions: [
+        {
+          subscriptionId: 'aaaaaaaa-0000-4000-8000-000000000001',
+          skuId: '05e9a617-0261-4cee-bb44-138d3ef5d965',
+          status: 'Enabled',
+          isTrial: false,
+          quantity: 10,
+          nextLifecycleAt: '2027-01-05T00:00:00.000Z',
+        },
+        { subscriptionId: 'aaaaaaaa-0000-4000-8000-000000000002', skuId: '05e9a617-0261-4cee-bb44-138d3ef5d965', status: null, isTrial: null, quantity: null, nextLifecycleAt: null },
+      ],
+      omittedSubscriptionCount: 1,
+    };
+    assert.equal(api.isMicrosoft365LifecycleHistorySnapshot(history), true);
+    assert.equal(api.MICROSOFT365_LIFECYCLE_HISTORY_LIMITS.subscriptions, 2000);
+    assert.equal(api.MICROSOFT365_LICENSE_SUMMARY_MAX_BYTES, 16 * 1024 * 1024);
+    assert.equal(api.MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT, 16);
+    const row = history.subscriptions[0];
+    for (const [name, patch] of [
+      ['versioned schema name', { schema: 'microsoft-365-lifecycle-history/v1' }],
+      ['month mismatch', { month: '2026-11' }],
+      ['observation after generation', { observedAt: '2026-12-16T03:00:00.000Z' }],
+      ['observation in another month', { observedAt: '2026-11-30T23:00:00.000Z' }],
+      ['duplicate identity', { subscriptions: [row, { ...row, subscriptionId: row.subscriptionId.toUpperCase() }] }],
+      ['missing row field', { subscriptions: [{ ...row, quantity: undefined }].map(({ quantity, ...rest }) => (void quantity, rest)) }],
+      ['private row field', { subscriptions: [{ ...row, ownerTenantId: tenantId }] }],
+      ['non-GUID SKU', { subscriptions: [{ ...row, skuId: 'SPE_E3' }] }],
+      ['loose lifecycle timestamp', { subscriptions: [{ ...row, nextLifecycleAt: 'next year' }] }],
+      ['too many rows', { subscriptions: Array.from({ length: 2001 }, (_, index) => ({ ...row, subscriptionId: `subscription-${index}` })) }],
+      ['unknown envelope field', { companyId: 'comp-private' }],
+    ])
+      assert.equal(api.isMicrosoft365LifecycleHistorySnapshot({ ...history, ...patch }), false, name);
+  });
   test(`${format}: downgrade evidence gaps say why evidence is unavailable, only beside report_unavailable`, () => {
     assert.deepEqual(api.MICROSOFT365_DOWNGRADE_EVIDENCE_GAPS, [
       'app_usage_report_unavailable',

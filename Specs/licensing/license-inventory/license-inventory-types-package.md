@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Platform
-Last updated: 2026-11-12
+Last updated: 2026-12-16
 Core feature: [License inventory](../../../../core/specs/licensing/license-inventory/license-inventory.md)
 Core solution: [Microsoft 365 inventory](../../../../core/specs/licensing/license-inventory/license-inventory-microsoft-365.md)
 
@@ -262,3 +262,7 @@ normal GitHub Actions release; consumer adoption is separate.
 ## Optional stock and commercial evidence
 
 A license row may carry `Microsoft365SeatCommercialReview`: candidate stock, recent-stock owner review, reference list-price values by currency, and independent reassignment/avoidance/renewal facts. Current unverified removable quantities, cash reductions and effective dates are null. The guard accepts omission for existing artifacts and rejects unsupported commercial claims. Renewal rows may retain `sourceSubscriptionId`, `createdDateTime` and `sourceObservedAt` independently of `nextLifecycleDateTime`. These optional fields confer no commercial rights or provider execution permission.
+
+Renewal rows may also carry display-only lifecycle evidence: `lifecycleDateState`, `lifecycleSignal` (`monthly_movement`, `near_horizon`, `long_horizon`, `none`) and `lifecycleMovementMonths`. The three are present together or absent (not evaluated). A signal other than `none` requires a future date, and `monthly_movement` requires exactly two ascending months. A product row publishes at most `MICROSOFT365_LICENSE_RENEWAL_ROW_LIMIT` (32) rows and counts the rest in `omittedRenewalCount`.
+
+`commercialTerms` and `unassignedAllocationToSubscriptions` are both `'unassessed'` or both objects. The objects hold capacity by lifecycle date (at most `MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT`, 16), and interchangeable-stock allocation bounds. The guard recomputes every group's quantity from the capacity table and checks `min = max(0, U − (N − Q))` and `max = min(U, Q)`. It requires capacity to reconcile to the row's enabled units, and the allocation's units to equal the row's `enabledUnits` and `unallocatedUnits`. Groups overlap and are never additive; they are not reducible quantities. `MICROSOFT365_LICENSE_SUMMARY_MAX_BYTES` (16 MiB) is the decoded summary limit shared by publishers and readers.

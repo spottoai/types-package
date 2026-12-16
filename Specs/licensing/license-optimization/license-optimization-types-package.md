@@ -3,7 +3,7 @@
 Type: repo
 Status: approved
 Owner: Platform
-Last updated: 2026-11-05
+Last updated: 2026-12-16
 Core feature: [License optimization](../../../../core/specs/licensing/license-optimization/license-optimization.md)
 
 ## Purpose and source scope
@@ -31,6 +31,7 @@ deployment. No package version or consumer pin changes in this slice.
 | Management/write/preview DTOs | Full conditional replacement, pure validation preview and invalid-document recovery | Route owns identity/actor; legacy rates read remains redacted |
 | `Microsoft365OptimizationCatalogue` | Unheld product labels, capabilities, plans, providers and dated channel/term reference offers | Reviewed metadata and receipts; no inferred purchasing eligibility |
 | `Microsoft365OptimizationHistorySnapshot` | Price-independent subscription/quantity observations with catalogue/rule versions | No people or company context; fresh monthly source observations only |
+| `Microsoft365LifecycleHistorySnapshot` | One complete subscription-source observation per month (identity, SKU, status, trial, quantity, next lifecycle timestamp), separate from quantity history, with its own lifecycle rule version | Engine-internal; up to 2,000 identity-unique rows, conflicts omitted; never a term, commitment or company input |
 | Read requests and response unions | Full effective binding, filtered account index, ready/not-collected/stale/unavailable states | Stale states carry no financial/person payload; authorize before source reads |
 
 Money is a monthly tax-exclusive estimate in the selected ISO currency, not invoiced

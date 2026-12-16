@@ -113,7 +113,18 @@ export interface Microsoft365LicenseRow {
    * not collected. `nextLifecycleDateTime` is when the subscription moves to its next state if it is not renewed.
    */
   renewals?: Microsoft365LicenseRenewal[];
+  /** Subscriptions beyond the published `renewals` bound. Absent means none were omitted. Calculations use the full population. */
+  omittedRenewalCount?: number;
 }
+/** Display evidence about the next lifecycle date, never a commercial term, renewal, commitment or reduction date. */
+export type Microsoft365LicenseLifecycleDateState = 'future' | 'elapsed_at_scan' | 'placeholder' | 'unavailable';
+/**
+ * `monthly_movement`: the date moved one calendar month between adjacent monthly observations, both within 35 days (inferred).
+ * `near_horizon`: future and within 35 days, without observed movement. `long_horizon`: future and more than 35 days away;
+ * inconsistent with an ordinary monthly term end but does not establish term, commitment, renewal or reduction eligibility.
+ * `none`: not Enabled, a trial, no identity, or no future date.
+ */
+export type Microsoft365LicenseLifecycleSignal = 'monthly_movement' | 'near_horizon' | 'long_horizon' | 'none';
 export interface Microsoft365LicenseRenewal {
   sourceSubscriptionId?: string | null;
   createdDateTime?: string | null;
@@ -123,7 +134,55 @@ export interface Microsoft365LicenseRenewal {
   isTrial: boolean | null;
   totalLicenses: number | null;
   nextLifecycleDateTime: string | null;
+  /** Absent when lifecycle evidence was not evaluated. Display only; never read by pricing or term selection. */
+  lifecycleDateState?: Microsoft365LicenseLifecycleDateState;
+  lifecycleSignal?: Microsoft365LicenseLifecycleSignal;
+  /** The two ascending observation months (YYYY-MM) supporting `monthly_movement`; otherwise empty. */
+  lifecycleMovementMonths?: string[];
 }
+/** Seats per lifecycle date (UTC calendar day). Signal quantities sum to `quantity`. */
+export interface Microsoft365SeatCapacityByDate {
+  date: string;
+  quantity: number;
+  contractCount: number;
+  monthlyMovementQuantity: number;
+  nearHorizonQuantity: number;
+  longHorizonQuantity: number;
+}
+/** Observed contract capacity by next lifecycle date. Dates are not commitment ends or reduction dates. */
+export interface Microsoft365SeatCommercialTerms {
+  observedAt: string;
+  /** Date ascending, unique, at most MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT. */
+  capacityByDate: Microsoft365SeatCapacityByDate[];
+  /** Seats on contracts whose lifecycle date is not in the future. Dated plus undated equals enabled units. */
+  undatedQuantity: number;
+}
+/** `on_date`/`through_date` carry a capacity date; signal groups carry null. */
+export interface Microsoft365UnassignedSeatAllocationGroup {
+  kind: 'on_date' | 'through_date' | 'monthly_movement' | 'long_horizon';
+  date: string | null;
+  quantity: number;
+  /** max(0, unassigned − (enabled − quantity)) */
+  minUnassigned: number;
+  /** min(unassigned, quantity) */
+  maxUnassigned: number;
+}
+/**
+ * Bounds on how many unassigned seats could sit in each contract group, treating stock as interchangeable. Microsoft does not
+ * attribute assigned seats to contracts. Groups overlap: never add their bounds. Never reducible quantities or savings.
+ */
+export interface Microsoft365UnassignedSeatAllocation {
+  basis: 'interchangeable_stock_bounds';
+  enabledUnits: number;
+  unassignedUnits: number;
+  /** At most 2 × MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT + 2, unique by kind and date. */
+  groups: Microsoft365UnassignedSeatAllocationGroup[];
+}
+export const MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT = 16;
+/** Published `renewals` rows per product; the remainder is counted in `omittedRenewalCount`. */
+export const MICROSOFT365_LICENSE_RENEWAL_ROW_LIMIT = 32;
+/** Decoded summary bytes readers accept. Publishers bound optional enrichment to stay under it. */
+export const MICROSOFT365_LICENSE_SUMMARY_MAX_BYTES = 16 * 1024 * 1024;
 
 export interface Microsoft365SeatCommercialReview {
   observedAt: string;
@@ -136,8 +195,9 @@ export interface Microsoft365SeatCommercialReview {
   futureAvoidance: { verifiedMonthlyAmount: null; effectiveAt: null };
   renewalReduction: { verifiedUnits: null; monthlyCashReduction: null; effectiveAt: null };
   referenceUnassignedMonthlyValues: Array<{ amount: number; currency: string; basis: 'list_price_estimate' }>;
-  commercialTerms: 'unassessed';
-  unassignedAllocationToSubscriptions: 'unassessed';
+  /** Both objects or both 'unassessed'. Objects only when contract quantities reconcile to enabled units. */
+  commercialTerms: 'unassessed' | Microsoft365SeatCommercialTerms;
+  unassignedAllocationToSubscriptions: 'unassessed' | Microsoft365UnassignedSeatAllocation;
 }
 export interface Microsoft365LicensedAccountRow {
   /** API's single primary review reason, after current license decisions; absent on stored/older rows. */
@@ -454,14 +514,104 @@ const OPTIONAL_SUMMARY_MONEY = ['overlapMonthlyCost', 'downgradeMonthlySaving', 
 const OPTIONAL_PRODUCT_COUNTS = ['overlapAccountUnits', 'downgradeAccountUnits'] as const;
 const OPTIONAL_PRODUCT_MONEY = ['overlapMonthlyCost', 'downgradeMonthlySaving', 'noOfficeActivityMonthlyCost'] as const;
 const optional = (value: unknown, predicate: (value: unknown) => boolean): boolean => value === undefined || predicate(value);
+const calendarDate = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(`${value}T00:00:00Z`)) &&
+  new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+const calendarMonth = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}$/.test(value) && calendarDate(`${value}-01`);
+const LIFECYCLE_DATE_STATES = ['future', 'elapsed_at_scan', 'placeholder', 'unavailable'];
+const LIFECYCLE_SIGNALS = ['monthly_movement', 'near_horizon', 'long_horizon', 'none'];
+/** Display-only lifecycle fields are all present or all absent, and a signal never outruns its date state. */
+const isRenewalLifecycle = (renewal: Record<string, unknown>): boolean => {
+  const present = ['lifecycleDateState', 'lifecycleSignal', 'lifecycleMovementMonths'].filter(key => renewal[key] !== undefined).length;
+  if (present === 0) return true;
+  const months = renewal.lifecycleMovementMonths;
+  return (
+    present === 3 &&
+    LIFECYCLE_DATE_STATES.includes(renewal.lifecycleDateState as string) &&
+    LIFECYCLE_SIGNALS.includes(renewal.lifecycleSignal as string) &&
+    Array.isArray(months) &&
+    months.every(calendarMonth) &&
+    (renewal.lifecycleSignal === 'monthly_movement' ? months.length === 2 && months[0] < months[1] : months.length === 0) &&
+    (renewal.lifecycleSignal === 'none' || renewal.lifecycleDateState === 'future') &&
+    (renewal.lifecycleDateState === 'unavailable') === (renewal.nextLifecycleDateTime === null)
+  );
+};
+const isSeatCapacityByDate = (value: unknown): value is Record<string, number> & { date: string } =>
+  isRecord(value) &&
+  calendarDate(value.date) &&
+  ['quantity', 'contractCount', 'monthlyMovementQuantity', 'nearHorizonQuantity', 'longHorizonQuantity'].every(key => count(value[key])) &&
+  Number(value.contractCount) > 0 &&
+  Number(value.monthlyMovementQuantity) + Number(value.nearHorizonQuantity) + Number(value.longHorizonQuantity) === value.quantity;
+type SeatCapacityRows = { capacityByDate: Array<Record<string, number> & { date: string }>; undatedQuantity: number };
+const isSeatCommercialTerms = (value: unknown): value is SeatCapacityRows =>
+  isRecord(value) &&
+  date(value.observedAt) &&
+  count(value.undatedQuantity) &&
+  Array.isArray(value.capacityByDate) &&
+  value.capacityByDate.length <= MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT &&
+  value.capacityByDate.every(isSeatCapacityByDate) &&
+  value.capacityByDate.every((row, index, all) => index === 0 || all[index - 1].date < row.date);
+/** Bounds are recomputed from the capacity table: a publisher cannot widen or invent an allocation. */
+const isUnassignedSeatAllocation = (value: unknown, terms: SeatCapacityRows): boolean => {
+  if (
+    !isRecord(value) ||
+    value.basis !== 'interchangeable_stock_bounds' ||
+    !count(value.enabledUnits) ||
+    !count(value.unassignedUnits) ||
+    value.enabledUnits === 0 ||
+    Number(value.unassignedUnits) > Number(value.enabledUnits) ||
+    !Array.isArray(value.groups) ||
+    value.groups.length > MICROSOFT365_SEAT_CAPACITY_DATE_LIMIT * 2 + 2
+  )
+    return false;
+  const enabled = value.enabledUnits as number,
+    unassigned = value.unassignedUnits as number,
+    rows = terms.capacityByDate;
+  if (rows.reduce((total, row) => total + row.quantity, terms.undatedQuantity) !== enabled) return false;
+  const expected = (kind: unknown, day: unknown): number | null => {
+    if (kind === 'monthly_movement' || kind === 'long_horizon') {
+      if (day !== null) return null;
+      const key = kind === 'monthly_movement' ? 'monthlyMovementQuantity' : 'longHorizonQuantity';
+      return rows.reduce((total, row) => total + row[key], 0);
+    }
+    const index = rows.findIndex(row => row.date === day);
+    if (index < 0) return null;
+    if (kind === 'on_date') return rows[index].quantity;
+    if (kind === 'through_date') return rows.slice(0, index + 1).reduce((total, row) => total + row.quantity, 0);
+    return null;
+  };
+  const seen = new Set<string>();
+  return value.groups.every(group => {
+    if (!isRecord(group) || !count(group.quantity) || !count(group.minUnassigned) || !count(group.maxUnassigned)) return false;
+    const identity = `${String(group.kind)}|${String(group.date)}`;
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    const quantity = expected(group.kind, group.date);
+    return (
+      quantity !== null &&
+      quantity > 0 &&
+      group.quantity === quantity &&
+      group.minUnassigned === Math.max(0, unassigned - (enabled - quantity)) &&
+      group.maxUnassigned === Math.min(unassigned, quantity)
+    );
+  });
+};
+/** An allocation describes its own product's stock, not another row's. */
+const allocationMatchesRow = (review: unknown, row: Record<string, unknown>): boolean => {
+  const allocation = (review as Microsoft365SeatCommercialReview).unassignedAllocationToSubscriptions;
+  return allocation === 'unassessed' || (allocation.enabledUnits === row.enabledUnits && allocation.unassignedUnits === row.unallocatedUnits);
+};
 const isSeatCommercialReview = (value: unknown): boolean =>
   isRecord(value) &&
   date(value.observedAt) &&
   nullableCount(value.candidateUnassignedUnits) &&
   ['review-owner-reseller', 'not-indicated', 'unassessed'].includes(value.recentStockReview as string) &&
-  ['retainedEntitlements', 'accountPurposeAndAssignmentPaths', 'commercialTerms', 'unassignedAllocationToSubscriptions'].every(
-    key => value[key] === 'unassessed'
-  ) &&
+  ['retainedEntitlements', 'accountPurposeAndAssignmentPaths'].every(key => value[key] === 'unassessed') &&
+  (value.commercialTerms === 'unassessed'
+    ? value.unassignedAllocationToSubscriptions === 'unassessed'
+    : isSeatCommercialTerms(value.commercialTerms) && isUnassignedSeatAllocation(value.unassignedAllocationToSubscriptions, value.commercialTerms)) &&
   ['immediateRemoval', 'renewalReduction'].every(
     key => isRecord(value[key]) && value[key].verifiedUnits === null && value[key].monthlyCashReduction === null && value[key].effectiveAt === null
   ) &&
@@ -785,14 +935,18 @@ export function isMicrosoft365LicenseView(value: unknown): value is Microsoft365
         optional(row.productName, text) &&
         optional(row.capabilities, isMicrosoft365ProductCapabilities) &&
         optional(row.usage, usage => usage === null || isMicrosoft365LicenseProductUsage(usage)) &&
-        optional(row.commercialReview, isSeatCommercialReview) &&
+        optional(row.commercialReview, review => isSeatCommercialReview(review) && allocationMatchesRow(review, row)) &&
         nullableText(row.capabilityStatus) &&
         ['enabledUnits', 'consumedUnits', 'unallocatedUnits', 'warningUnits', 'suspendedUnits'].every(key => nullableCount(row[key])) &&
+        optional(
+          row.omittedRenewalCount,
+          value => count(value) && (value === 0 || (Array.isArray(row.renewals) && row.renewals.length === MICROSOFT365_LICENSE_RENEWAL_ROW_LIMIT))
+        ) &&
         optional(
           row.renewals,
           renewals =>
             Array.isArray(renewals) &&
-            renewals.length <= 32 &&
+            renewals.length <= MICROSOFT365_LICENSE_RENEWAL_ROW_LIMIT &&
             renewals.every(
               renewal =>
                 isRecord(renewal) &&
@@ -802,7 +956,8 @@ export function isMicrosoft365LicenseView(value: unknown): value is Microsoft365
                 optional(renewal.sourceSubscriptionId, nullableText) &&
                 optional(renewal.createdDateTime, value => value === null || date(value)) &&
                 optional(renewal.observedAt, value => value === null || date(value)) &&
-                (renewal.nextLifecycleDateTime === null || date(renewal.nextLifecycleDateTime))
+                (renewal.nextLifecycleDateTime === null || date(renewal.nextLifecycleDateTime)) &&
+                isRenewalLifecycle(renewal)
             )
         )
     )
