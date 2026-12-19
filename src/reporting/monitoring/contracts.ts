@@ -62,6 +62,12 @@ export const MONITORING_REPORT_LIMITS = {
   coverageResources: 500,
   priorityProofs: 500,
   previousActionIds: 4,
+  externalServices: 24,
+  externalEvidenceKinds: 10,
+  rowExternalServices: 4,
+  unknownCauses: 50,
+  /** Secondary and platform-health rule IDs on one row. Producers keep the rules that reach the most resources. */
+  rowRuleIds: 100,
 } as const;
 
 export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
@@ -70,6 +76,8 @@ export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
   'log-search-rules',
   'activity-log-rules',
   'smart-detectors',
+  /** Azure Monitor managed Prometheus rule groups. */
+  'prometheus-rule-groups',
   'action-groups',
   'processing-rules',
   'availability-tests',
@@ -78,6 +86,8 @@ export const MONITORING_REPORT_CONFIGURATION_SOURCES = [
   'diagnostic-settings',
   /** Data collection rule associations and the rules' workspace destinations. */
   'data-collection-associations',
+  /** Provider evidence that a monitoring service outside Azure Monitor receives telemetry. */
+  'external-monitoring',
   'change-history',
   'workload-context',
   'billing',
@@ -151,7 +161,11 @@ export type MonitoringReportSourceCollection =
     }
   | { kind: 'heartbeat-workspaces'; skippedAtCap: number; skippedAtDeadline: number; timedOut: number };
 
+/** Rule families every Azure scan collects. Consumers use this list for completeness, so it does not grow. */
 export const MONITORING_REPORT_RULE_FAMILIES = ['metric-rules', 'log-search-rules', 'activity-log-rules', 'smart-detectors'] as const;
+/** Azure Monitor managed Prometheus rule groups: collected when available, never required for completeness. */
+export const MONITORING_REPORT_PROMETHEUS_RULE_FAMILY = 'prometheus-rule-groups' as const;
+export const MONITORING_REPORT_OPTIONAL_RULE_FAMILIES = [MONITORING_REPORT_PROMETHEUS_RULE_FAMILY] as const;
 
 export interface MonitoringReportRuleInventory {
   family: MonitoringReportRuleFamily;
@@ -465,7 +479,10 @@ export type MonitoringReportCost =
       assumptions?: string;
     });
 
-export type MonitoringReportRuleFamily = (typeof MONITORING_REPORT_RULE_FAMILIES)[number] | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
+export type MonitoringReportRuleFamily =
+  | (typeof MONITORING_REPORT_RULE_FAMILIES)[number]
+  | (typeof MONITORING_REPORT_OPTIONAL_RULE_FAMILIES)[number]
+  | (typeof AWS_MONITORING_REPORT_RULE_FAMILIES)[number];
 
 export const MONITORING_REPORT_COMPARISON_OPERATORS = ['gt', 'ge', 'lt', 'le', 'eq', 'ne', 'gt-or-lt'] as const;
 
@@ -522,7 +539,16 @@ export type MonitoringReportRuleSignal =
       /** Service Health incident type filter when the rule specifies one. */
       incidentType?: string;
     }
-  | { kind: 'smart-detector'; detector: string };
+  | { kind: 'smart-detector'; detector: string }
+  | {
+      kind: 'prometheus';
+      /** Enabled alerting rules in the group. Recording rules produce series and never alert. */
+      alertRuleCount: number;
+      recordingRuleCount?: number;
+      /** The group narrows its Azure Monitor workspace to one cluster. */
+      clusterScoped: boolean;
+      intervalSeconds?: number;
+    };
 
 /** Where a rule applies. Resource lists are bounded and count what they omit. */
 export type MonitoringReportRuleScope =
@@ -685,6 +711,8 @@ export const MONITORING_REPORT_TOPOLOGY_NODE_KINDS = [
   'alert-rule',
   'action-group',
   'sns-topic',
+  /** A monitoring service outside the cloud provider, local to the report scope. */
+  'external-service',
 ] as const;
 
 export const MONITORING_REPORT_PATH_STATES = [
@@ -957,6 +985,7 @@ export type MonitoringReportTopologyNode = {
   | { kind: 'action-group'; routing: MonitoringReportTopologyRouting; receivers?: MonitoringReportActionGroupReceivers }
   | { kind: 'sns-topic'; routing: MonitoringReportTopologyRouting; subscriptions?: MonitoringReportDetail<MonitoringReportSnsSubscriptions> }
   | { kind: 'diagnostic-destination'; resourceType?: string; destinationKind: 'storage' | 'event-hub' | 'partner' }
+  | { kind: 'external-service'; service: MonitoringReportExternalService }
 );
 
 export interface MonitoringReportTopologyEdge {
@@ -1054,6 +1083,8 @@ export const MONITORING_REPORT_RESOURCE_COVERAGE_REASONS = [
   'configuration-incomplete',
   'alert-scope-unverified',
   'monitoring-tier-unverified',
+  /** A monitoring service outside the provider receives this resource's telemetry; whether it alerts is unconfirmed. */
+  'external-monitoring-unverified',
 ] as const;
 export const MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS = ['inventory-unavailable', 'monitoring-policy-unavailable'] as const;
 export const MONITORING_REPORT_RESOURCE_TIERS = [
@@ -1111,6 +1142,114 @@ export interface MonitoringReportResourceCoverageRow {
     /** A reviewed catalogue condition with a deployable intent for this gap. */
     recommendedConditionId?: string;
   }[];
+  /** Positive resource-level evidence, per service, that remains after owner tag exclusions. */
+  external?: MonitoringReportResourceExternalEvidence[];
+  /** Services whose monitoring tag on this resource says it is not monitored. */
+  externalExclusions?: MonitoringReportExternalService[];
+  /** The path that earned a covered row's credit. Absent means native. */
+  creditPath?: MonitoringReportCreditPath;
+  /** The one cause counted for an unknown row. */
+  primaryCause?: MonitoringReportUnknownCause;
+  /**
+   * Unresolved rules that could still reach this unknown resource. These are its secondary causes. At most
+   * `rowRuleIds`; producers keep the rules that reach the most resources.
+   */
+  uncertaintyRuleIds?: string[];
+  /** Broad Resource Health rules that give platform health context without coverage. At most `rowRuleIds`. */
+  platformHealthRuleIds?: string[];
+}
+
+export const MONITORING_REPORT_EXTERNAL_SERVICES = [
+  'datadog',
+  'dynatrace',
+  'new-relic',
+  'elastic',
+  'splunk',
+  'sumo-logic',
+  'zabbix',
+  'prometheus',
+  'grafana',
+  'site24x7',
+  'logicmonitor',
+  'appdynamics',
+  'other',
+] as const;
+/** Evidence that marks individual resources, strongest first. The order breaks primary-cause and credit ties. */
+export const MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS = [
+  'partner-integration',
+  'agent-extension',
+  'site-extension',
+  'diagnostic-destination',
+  'log-forwarder',
+  'monitoring-tag',
+] as const;
+/** Evidence that a service is possibly present in the scope. It never marks a resource or creates a map edge. */
+export const MONITORING_REPORT_EXTERNAL_PRESENCE_EVIDENCE_KINDS = [
+  'integration-identity',
+  'activity-caller',
+  'platform-infrastructure',
+  'alert-relay',
+] as const;
+export const MONITORING_REPORT_EXTERNAL_EVIDENCE_KINDS = [
+  ...MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS,
+  ...MONITORING_REPORT_EXTERNAL_PRESENCE_EVIDENCE_KINDS,
+] as const;
+export type MonitoringReportExternalService = (typeof MONITORING_REPORT_EXTERNAL_SERVICES)[number];
+export type MonitoringReportExternalResourceEvidenceKind = (typeof MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS)[number];
+export type MonitoringReportExternalPresenceEvidenceKind = (typeof MONITORING_REPORT_EXTERNAL_PRESENCE_EVIDENCE_KINDS)[number];
+export type MonitoringReportExternalEvidenceKind = (typeof MONITORING_REPORT_EXTERNAL_EVIDENCE_KINDS)[number];
+
+/**
+ * `declared` is an owner monitoring tag alone, `observed` a partner list showing data flow, and `configured` any other
+ * resource-level evidence.
+ */
+export interface MonitoringReportResourceExternalEvidence {
+  service: MonitoringReportExternalService;
+  kinds: MonitoringReportExternalResourceEvidenceKind[];
+  path: 'declared' | 'configured' | 'observed';
+}
+
+export type MonitoringReportCreditPath = { kind: 'native'; service?: never } | { kind: 'external'; service: MonitoringReportExternalService };
+
+export type MonitoringReportUnknownCause =
+  | { kind: 'eligibility'; ruleId?: never; service?: never }
+  | { kind: 'configuration'; ruleId?: never; service?: never }
+  | { kind: 'rule'; ruleId: string; service?: never }
+  | { kind: 'external-service'; service: MonitoringReportExternalService; ruleId?: never };
+
+/** Totals over the full inventory, computed after policy projection and before row caps. */
+export interface MonitoringReportUnknownCauses {
+  causes: { cause: MonitoringReportUnknownCause; resourceCount: number }[];
+  /** Unknown resources whose cause is not listed. Listed counts plus this equal the unknown count. */
+  omittedResourceCount: number;
+}
+
+export interface MonitoringReportExternalSource {
+  kind: MonitoringReportExternalEvidenceKind;
+  coverage: MonitoringReportObservedCoverage | MonitoringReportUnobservedCoverage;
+}
+
+export interface MonitoringReportExternalServiceSummary {
+  service: MonitoringReportExternalService;
+  role: 'monitoring' | 'logging';
+  /** `resource` when any resource-level evidence exists, otherwise `possible`. */
+  confidence: 'resource' | 'possible';
+  evidence: { kind: MonitoringReportExternalEvidenceKind; resourceCount: number; failedCount: number }[];
+  /** Unknown resources whose primary cause is this service. */
+  unconfirmedCount: number;
+  /** Covered resources whose winning path is this service. */
+  creditedCount: number;
+}
+
+/** External monitoring detected in the scope. Rows and totals are reprojected together with the coverage. */
+export interface MonitoringReportExternalMonitoring {
+  services: MonitoringReportExternalServiceSummary[];
+  /** Resources with at least one not-monitored service tag. */
+  exclusionCount: number;
+  /** Collection status for each evidence kind. */
+  sources: MonitoringReportExternalSource[];
+  /** Covered resources by winning path. The two counts equal the confirmed and unconfirmed routes. */
+  credit: { nativeCount: number; externalCount: number };
 }
 
 export interface MonitoringReportGoldenSignalCounts {
@@ -1121,8 +1260,17 @@ export interface MonitoringReportGoldenSignalCounts {
   notApplicable: number;
 }
 
+/** Which policy produced the coverage, so every output can state its basis. */
+export interface MonitoringReportCoverageEvaluation {
+  /** `current-policy` when re-applied at read time; `scan` when the scan-time result is served. */
+  basis: 'current-policy' | 'scan';
+  evaluatedAtUtc: string;
+}
+
 export interface MonitoringReportResourceCoverage {
   version: 'azure-resource-coverage-v1';
+  /** Set by the reader that serves or renders the coverage. The engine omits it. */
+  evaluation?: MonitoringReportCoverageEvaluation;
   /** Revision of a persisted company monitoring policy bound to this scan. */
   policyRevision?: string;
   /** Changes only when a setting applied by the scan changes. */
@@ -1141,6 +1289,10 @@ export interface MonitoringReportResourceCoverage {
   resources: ReportBoundedRows<MonitoringReportResourceCoverageRow>;
   /** Applicable signals are evaluated on eligible resources. */
   signals: MonitoringReportGoldenSignalCounts[];
+  /** One primary cause per unknown resource. */
+  unknownCauses?: MonitoringReportUnknownCauses;
+  /** External monitoring detected in the scope, with its credit after policy projection. */
+  external?: MonitoringReportExternalMonitoring;
 }
 
 const METRIC_PROOF_SOURCES = ['inventory', 'metric-rules', 'action-groups', 'processing-rules'] as const;

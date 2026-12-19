@@ -43,6 +43,9 @@ import {
   MONITORING_REPORT_COMPARISON_OPERATORS,
   MONITORING_REPORT_CONFIGURATION_SOURCES,
   MONITORING_REPORT_COST_COMPONENTS,
+  MONITORING_REPORT_EXTERNAL_EVIDENCE_KINDS,
+  MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS,
+  MONITORING_REPORT_EXTERNAL_SERVICES,
   MONITORING_REPORT_EFFECTIVE_ROUTING_GAP_REASONS,
   MONITORING_REPORT_EFFECTIVE_ROUTING_UNVERIFIED_REASONS,
   MONITORING_REPORT_GOLDEN_SIGNALS,
@@ -52,6 +55,7 @@ import {
   MONITORING_REPORT_LOG_QUERY_REVIEW_KINDS,
   MONITORING_REPORT_LIMITS,
   MONITORING_REPORT_MACHINE_AGENTS,
+  MONITORING_REPORT_OPTIONAL_RULE_FAMILIES,
   MONITORING_REPORT_RULE_FAMILIES,
   MONITORING_REPORT_RESOURCE_COVERAGE_REASONS,
   MONITORING_REPORT_RESOURCE_COVERAGE_UNAVAILABLE_REASONS,
@@ -89,6 +93,9 @@ import {
   type MonitoringReportResourceCoverage,
   type MonitoringReportResourceCoverageCounts,
   type MonitoringReportResourceCoverageRow,
+  type MonitoringReportExternalMonitoring,
+  type MonitoringReportUnknownCause,
+  type MonitoringReportUnknownCauses,
   type MonitoringReportMetricCriterion,
   type MonitoringReportMetricDimension,
   type MonitoringLiveOpenAlertsResponse,
@@ -149,7 +156,9 @@ const isOptional = <T>(value: unknown, validate: (value: unknown) => value is T)
 const isUnique = <T, K>(values: readonly T[], key: (value: T) => K): boolean => new Set(values.map(key)).size === values.length;
 const TARGET_KINDS = ['subscription', 'account', 'workload', 'resource'] as const;
 const ROUTING_STATES = ['configured', 'referenced', 'missing', 'disabled', 'unverified'] as const;
-const RULE_FAMILIES = [...MONITORING_REPORT_RULE_FAMILIES, 'composite-alarms'] as const;
+/** Azure families a report may carry: the required ones and any optional family the scan collected. */
+const AZURE_RULE_FAMILIES = [...MONITORING_REPORT_RULE_FAMILIES, ...MONITORING_REPORT_OPTIONAL_RULE_FAMILIES] as const;
+const RULE_FAMILIES = [...AZURE_RULE_FAMILIES, 'composite-alarms'] as const;
 const isConfigurationSource = (value: unknown): value is MonitoringReportSourceCoverage['source'] =>
   isOneOf(value, MONITORING_REPORT_CONFIGURATION_SOURCES) || isOneOf(value, AWS_MONITORING_REPORT_CONFIGURATION_SOURCES);
 
@@ -723,6 +732,7 @@ const SIGNAL_KIND_BY_FAMILY: Record<MonitoringReportRuleFamily, MonitoringReport
   'log-search-rules': 'log-search',
   'activity-log-rules': 'activity-log',
   'smart-detectors': 'smart-detector',
+  'prometheus-rule-groups': 'prometheus',
   'composite-alarms': undefined,
 };
 
@@ -798,6 +808,14 @@ function isRuleSignal(value: unknown): value is MonitoringReportRuleSignal {
   if (value.kind === 'activity-log') {
     return hasShape(value, ['kind', 'category'], ['incidentType']) && isLabel(value.category) && isOptional(value.incidentType, isLabel);
   }
+  if (value.kind === 'prometheus')
+    return (
+      hasShape(value, ['kind', 'alertRuleCount', 'clusterScoped'], ['recordingRuleCount', 'intervalSeconds']) &&
+      isCount(value.alertRuleCount) &&
+      isOptional(value.recordingRuleCount, isCount) &&
+      typeof value.clusterScoped === 'boolean' &&
+      isOptional(value.intervalSeconds, isSeconds)
+    );
   return value.kind === 'smart-detector' && hasShape(value, ['kind', 'detector']) && isLabel(value.detector);
 }
 
@@ -1125,6 +1143,7 @@ const NODE_FIELDS: Record<MonitoringReportTopologyNodeKind, { required: string[]
   'alert-rule': { required: [], optional: ['ruleId'] },
   'action-group': { required: ['routing'], optional: ['receivers'] },
   'sns-topic': { required: ['routing'], optional: ['subscriptions'] },
+  'external-service': { required: ['service'], optional: [] },
 };
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -1548,13 +1567,18 @@ function isTopologyNode(value: unknown, generatedAt: string): value is Monitorin
       return isOptional(value.ruleId, isId);
     case 'diagnostic-destination':
       return isOneOf(value.destinationKind, ['storage', 'event-hub', 'partner']);
+    case 'external-service':
+      return isOneOf(value.service, MONITORING_REPORT_EXTERNAL_SERVICES);
     default:
       return true;
   }
 }
 
 const EDGE_ENDPOINTS: Record<MonitoringReportTopologyEdgeKind, [MonitoringReportTopologyNodeKind[], MonitoringReportTopologyNodeKind[]]> = {
-  'sends-telemetry': [['resource', 'resource-group'], ['telemetry-component']],
+  'sends-telemetry': [
+    ['resource', 'resource-group'],
+    ['telemetry-component', 'external-service'],
+  ],
   'sends-logs': [
     ['subscription', 'resource', 'resource-group'],
     ['workspace', 'diagnostic-destination'],
@@ -1568,12 +1592,12 @@ const EDGE_ENDPOINTS: Record<MonitoringReportTopologyEdgeKind, [MonitoringReport
 };
 
 const EDGE_SOURCES: Record<MonitoringReportTopologyEdgeKind, readonly MonitoringReportSourceCoverage['source'][]> = {
-  'sends-telemetry': ['telemetry'],
+  'sends-telemetry': ['telemetry', 'external-monitoring'],
   'sends-logs': ['diagnostic-settings'],
   'collected-by': ['data-collection-associations'],
   'stores-in': ['telemetry', 'data-collection-associations'],
-  watches: MONITORING_REPORT_RULE_FAMILIES,
-  queries: ['log-search-rules'],
+  watches: AZURE_RULE_FAMILIES,
+  queries: ['log-search-rules', 'prometheus-rule-groups'],
   notifies: RULE_FAMILIES,
   'depends-on': ['composite-alarms'],
 };
@@ -1634,10 +1658,14 @@ function isTopology(value: unknown, generatedAt: string): value is MonitoringRep
   const members = value.nodes.rows.flatMap(node => (node.kind === 'resource-group' ? node.members.rows : []));
   if (members.length > LIMITS.topologyMembers || !isUnique(members, member => member.id) || members.some(member => kinds.has(member.id)))
     return false;
+  const externalServices = value.nodes.rows.flatMap(node => (node.kind === 'external-service' ? [node.service] : []));
+  if (externalServices.length > LIMITS.externalServices || !isUnique(externalServices, service => service)) return false;
   return value.edges.rows.every(edge => {
     const [fromKinds, toKinds] = EDGE_ENDPOINTS[edge.kind];
     const from = kinds.get(edge.from);
     const to = kinds.get(edge.to);
+    // External telemetry edges come only from external monitoring evidence, and that evidence creates no other edge.
+    if ((to === 'external-service') !== (edge.source === 'external-monitoring')) return false;
     return from !== undefined && to !== undefined && fromKinds.includes(from) && toKinds.includes(to);
   });
 }
@@ -1740,13 +1768,130 @@ function isResourceCoverageEnvironment(value: unknown): value is MonitoringRepor
   );
 }
 
+const isRuleIdList = (value: unknown): value is string[] => isList(value, LIMITS.rowRuleIds, isId) && isUnique(value, id => id);
+
+function isUnknownCause(value: unknown): value is MonitoringReportUnknownCause {
+  if (!isPlainRecord(value)) return false;
+  switch (value.kind) {
+    case 'eligibility':
+    case 'configuration':
+      return hasShape(value, ['kind']);
+    case 'rule':
+      return hasShape(value, ['kind', 'ruleId']) && isId(value.ruleId);
+    case 'external-service':
+      return hasShape(value, ['kind', 'service']) && isOneOf(value.service, MONITORING_REPORT_EXTERNAL_SERVICES);
+    default:
+      return false;
+  }
+}
+
+const unknownCauseKey = (cause: MonitoringReportUnknownCause): string => `${cause.kind}:${cause.ruleId ?? cause.service ?? ''}`;
+
+/** External evidence, credit provenance and causes on one coverage row. */
+function hasValidExternalRowFields(value: JsonRecord, serviceLimit: number): boolean {
+  const { state, external, externalExclusions, creditPath, primaryCause, uncertaintyRuleIds, platformHealthRuleIds, coverageReason } = value;
+  if (
+    external !== undefined &&
+    !(
+      isList(
+        external,
+        serviceLimit,
+        (entry): entry is NonNullable<MonitoringReportResourceCoverageRow['external']>[number] =>
+          hasShape(entry, ['service', 'kinds', 'path']) &&
+          isOneOf(entry.service, MONITORING_REPORT_EXTERNAL_SERVICES) &&
+          isList(
+            entry.kinds,
+            MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS.length,
+            (kind): kind is string => isOneOf(kind, MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS),
+            1
+          ) &&
+          isUnique(entry.kinds, kind => kind) &&
+          isOneOf(entry.path, ['declared', 'configured', 'observed']) &&
+          // A tag alone is declared, a partner list showing data flow is observed, and anything else is configured.
+          entry.path ===
+            (entry.kinds.includes('partner-integration')
+              ? 'observed'
+              : entry.kinds.every(kind => kind === 'monitoring-tag')
+                ? 'declared'
+                : 'configured')
+      ) && isUnique(external, entry => entry.service)
+    )
+  )
+    return false;
+  const evidence = new Map((external ?? []).map(entry => [entry.service, entry.kinds]));
+  if (
+    externalExclusions !== undefined &&
+    !(
+      // Owner tags can exclude every supported service, so exclusions are bounded by that list, not the evidence cap.
+      (
+        isList(
+          externalExclusions,
+          MONITORING_REPORT_EXTERNAL_SERVICES.length,
+          (service): service is (typeof MONITORING_REPORT_EXTERNAL_SERVICES)[number] => isOneOf(service, MONITORING_REPORT_EXTERNAL_SERVICES)
+        ) &&
+        isUnique(externalExclusions, service => service) &&
+        // An exclusion removes only the tag evidence for that service.
+        externalExclusions.every(service => !evidence.get(service)?.includes('monitoring-tag'))
+      )
+    )
+  )
+    return false;
+  if (uncertaintyRuleIds !== undefined && (!isRuleIdList(uncertaintyRuleIds) || (uncertaintyRuleIds.length > 0 && state !== 'unknown'))) return false;
+  if (platformHealthRuleIds !== undefined && (!isRuleIdList(platformHealthRuleIds) || (platformHealthRuleIds.length > 0 && state === 'excluded')))
+    return false;
+  const covered = state === 'confirmed-route' || state === 'unconfirmed-route';
+  if (creditPath !== undefined) {
+    if (!covered || !isPlainRecord(creditPath)) return false;
+    if (creditPath.kind === 'native') {
+      if (!hasShape(creditPath, ['kind'])) return false;
+    } else if (
+      creditPath.kind !== 'external' ||
+      !hasShape(creditPath, ['kind', 'service']) ||
+      !isOneOf(creditPath.service, MONITORING_REPORT_EXTERNAL_SERVICES) ||
+      !evidence.has(creditPath.service)
+    )
+      return false;
+  }
+  if (primaryCause !== undefined) {
+    if (state !== 'unknown' || !isUnknownCause(primaryCause)) return false;
+    const secondary = (uncertaintyRuleIds as string[] | undefined) ?? [];
+    // Secondary rules exclude the primary one, and a rule that could reach the resource outranks an external service.
+    if (primaryCause.kind === 'rule' && secondary.includes(primaryCause.ruleId)) return false;
+    if (primaryCause.kind === 'external-service' && (!evidence.has(primaryCause.service) || secondary.length > 0)) return false;
+  }
+  // Tier uncertainty comes from eligibility: the resource may not be in scope for alerting.
+  if (coverageReason === 'monitoring-tier-unverified' && isPlainRecord(primaryCause) && primaryCause.kind !== 'eligibility') return false;
+  // The external reason and an external primary cause always appear together.
+  const externalCause = isPlainRecord(primaryCause) && primaryCause.kind === 'external-service';
+  return (coverageReason === 'external-monitoring-unverified') === externalCause;
+}
+
+/** A published row. Used as an array callback, so it takes no second parameter. */
 function isResourceCoverageRow(value: unknown): value is MonitoringReportResourceCoverageRow {
+  return isResourceCoverageRowWithLimit(value, LIMITS.rowExternalServices);
+}
+
+function isResourceCoverageRowWithLimit(value: unknown, serviceLimit: number): value is MonitoringReportResourceCoverageRow {
   return (
     hasShape(
       value,
       ['target', 'resourceType', 'environment', 'state', 'signals'],
-      ['exclusionReason', 'availabilityActionId', 'monitoringTier', 'customAlert', 'criticality', 'coverageReason']
+      [
+        'exclusionReason',
+        'availabilityActionId',
+        'monitoringTier',
+        'customAlert',
+        'criticality',
+        'coverageReason',
+        'external',
+        'externalExclusions',
+        'creditPath',
+        'primaryCause',
+        'uncertaintyRuleIds',
+        'platformHealthRuleIds',
+      ]
     ) &&
+    hasValidExternalRowFields(value, serviceLimit) &&
     isTarget(value.target) &&
     value.target.kind === 'resource' &&
     isLabel(value.resourceType) &&
@@ -1803,11 +1948,17 @@ function isResourceCoverage(value: unknown): value is MonitoringReportResourceCo
     !hasShape(
       value,
       ['version', 'counts', 'byEnvironment', 'resources', 'signals'],
-      ['policyRevision', 'scanPolicyRevision', 'byTier', 'byCriticality']
+      ['policyRevision', 'scanPolicyRevision', 'byTier', 'byCriticality', 'unknownCauses', 'external', 'evaluation']
     ) ||
     value.version !== 'azure-resource-coverage-v1' ||
     !isOptional(value.policyRevision, (revision): revision is string => isBoundedPlainText(revision, 160)) ||
     !isOptional(value.scanPolicyRevision, isMonitoringScanPolicyRevision) ||
+    (value.evaluation !== undefined &&
+      (!hasShape(value.evaluation, ['basis', 'evaluatedAtUtc']) ||
+        !isOneOf(value.evaluation.basis, ['current-policy', 'scan']) ||
+        !isIsoUtcTimestamp(value.evaluation.evaluatedAtUtc) ||
+        // Current policy is always a stored, revisioned policy.
+        (value.evaluation.basis === 'current-policy' && value.policyRevision === undefined))) ||
     !isResourceCoverageCounts(value.counts) ||
     !isList(value.byEnvironment, RESOURCE_COVERAGE_ENVIRONMENTS.length, isResourceCoverageEnvironment) ||
     !isUnique(value.byEnvironment, row => row.environment) ||
@@ -1849,8 +2000,198 @@ function isResourceCoverage(value: unknown): value is MonitoringReportResourceCo
       breakdown =>
         breakdown === undefined || RESOURCE_COVERAGE_COUNTS.every(key => breakdown.reduce((sum, row) => sum + row.counts[key], 0) === counts[key])
     ) &&
-    signals.every(signal => signal.configured + signal.missing + signal.unknown + signal.notApplicable === total - counts.excluded)
+    signals.every(signal => signal.configured + signal.missing + signal.unknown + signal.notApplicable === total - counts.excluded) &&
+    // The new sections are validated inside, before their totals are compared.
+    hasConsistentCausesAndExternal(value as unknown as MonitoringReportResourceCoverage)
   );
+}
+
+/** One coverage row, as published in the report or stored in the private coverage input. */
+export const isMonitoringReportResourceCoverageRow = (value: unknown): value is MonitoringReportResourceCoverageRow => isResourceCoverageRow(value);
+
+/**
+ * A private coverage-input row. It keeps every detected service, because policy can credit any of them; the published
+ * row's four-service cap applies after projection.
+ */
+export const isMonitoringCoverageInputRowCoverage = (value: unknown): value is MonitoringReportResourceCoverageRow =>
+  isResourceCoverageRowWithLimit(value, MONITORING_REPORT_EXTERNAL_SERVICES.length);
+
+/** Collection status for one kind of external monitoring evidence. */
+export function isMonitoringReportExternalSource(value: unknown): value is MonitoringReportExternalMonitoring['sources'][number] {
+  return (
+    hasShape(value, ['kind', 'coverage']) &&
+    isOneOf(value.kind, MONITORING_REPORT_EXTERNAL_EVIDENCE_KINDS) &&
+    ((hasShape(value.coverage, ['state']) && isOneOf(value.coverage.state, MONITORING_REPORT_UNOBSERVED_STATES)) ||
+      (hasShape(value.coverage, ['state', 'observedAtUtc', 'generationId'], ['observedWindow', 'reason']) && isObservedCoverage(value.coverage)))
+  );
+}
+
+function isUnknownCauses(value: unknown): value is MonitoringReportUnknownCauses {
+  return (
+    hasShape(value, ['causes', 'omittedResourceCount']) &&
+    isCount(value.omittedResourceCount) &&
+    isList(
+      value.causes,
+      LIMITS.unknownCauses,
+      (row): row is MonitoringReportUnknownCauses['causes'][number] =>
+        hasShape(row, ['cause', 'resourceCount']) && isUnknownCause(row.cause) && isCount(row.resourceCount) && row.resourceCount > 0
+    ) &&
+    isUnique(value.causes, row => unknownCauseKey(row.cause))
+  );
+}
+
+function isExternalMonitoring(value: unknown): value is MonitoringReportExternalMonitoring {
+  return (
+    hasShape(value, ['services', 'exclusionCount', 'sources', 'credit']) &&
+    isCount(value.exclusionCount) &&
+    hasShape(value.credit, ['nativeCount', 'externalCount']) &&
+    isCount(value.credit.nativeCount) &&
+    isCount(value.credit.externalCount) &&
+    isList(value.sources, MONITORING_REPORT_EXTERNAL_EVIDENCE_KINDS.length, isMonitoringReportExternalSource) &&
+    isUnique(value.sources, row => row.kind) &&
+    isList(
+      value.services,
+      LIMITS.externalServices,
+      (row): row is MonitoringReportExternalMonitoring['services'][number] =>
+        hasShape(row, ['service', 'role', 'confidence', 'evidence', 'unconfirmedCount', 'creditedCount']) &&
+        isOneOf(row.service, MONITORING_REPORT_EXTERNAL_SERVICES) &&
+        isOneOf(row.role, ['monitoring', 'logging']) &&
+        isOneOf(row.confidence, ['resource', 'possible']) &&
+        isCount(row.unconfirmedCount) &&
+        isCount(row.creditedCount) &&
+        isList(
+          row.evidence,
+          LIMITS.externalEvidenceKinds,
+          (entry): entry is MonitoringReportExternalMonitoring['services'][number]['evidence'][number] =>
+            hasShape(entry, ['kind', 'resourceCount', 'failedCount']) &&
+            isOneOf(entry.kind, MONITORING_REPORT_EXTERNAL_EVIDENCE_KINDS) &&
+            isCount(entry.resourceCount) &&
+            isCount(entry.failedCount),
+          1
+        ) &&
+        isUnique(row.evidence, entry => entry.kind) &&
+        // Resource confidence needs resource-level evidence; possible presence cannot earn or explain coverage.
+        (row.confidence === 'resource') ===
+          row.evidence.some(entry => isOneOf(entry.kind, MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS) && entry.resourceCount > 0) &&
+        (row.confidence === 'resource' || (row.unconfirmedCount === 0 && row.creditedCount === 0))
+    ) &&
+    isUnique(value.services, row => row.service)
+  );
+}
+
+type Tally = Map<string, number>;
+const bump = (tally: Tally, key: string) => tally.set(key, (tally.get(key) ?? 0) + 1);
+
+/**
+ * Causes and external totals reconcile with the full-inventory counts and with the bounded rows. Visible rows give
+ * lower bounds; when no row is omitted they must match exactly. A row lists at most `rowExternalServices` services, so a
+ * full list may omit some, and evidence totals are then lower bounds too.
+ */
+function hasConsistentCausesAndExternal(coverage: MonitoringReportResourceCoverage): boolean {
+  const { counts, resources, unknownCauses, external } = coverage;
+  const complete = resources.omittedCount === 0;
+  const saturated = resources.rows.filter(row => (row.external?.length ?? 0) === LIMITS.rowExternalServices);
+  const evidenceComplete = complete && saturated.length === 0;
+  // With every row visible, a service's evidence can exceed its visible rows only on full rows that do not list it.
+  const hiddenCapacity = (service: string) => saturated.filter(row => !row.external?.some(entry => entry.service === service)).length;
+  const atLeast = (total: number, visible: number, exact = complete) => (exact ? total === visible : total >= visible);
+  const causeRows: Tally = new Map();
+  const creditRows: Tally = new Map();
+  const evidenceRows: Tally = new Map();
+  let nativeRows = 0;
+  let exclusionRows = 0;
+  let uncausedRows = 0;
+  for (const row of resources.rows) {
+    if (row.primaryCause) bump(causeRows, unknownCauseKey(row.primaryCause));
+    else if (row.state === 'unknown') uncausedRows += 1;
+    if (row.state === 'confirmed-route' || row.state === 'unconfirmed-route') {
+      if (row.creditPath?.kind === 'external') bump(creditRows, row.creditPath.service);
+      else nativeRows += 1;
+    }
+    if (row.externalExclusions?.length) exclusionRows += 1;
+    for (const entry of row.external ?? []) for (const kind of entry.kinds) bump(evidenceRows, `${entry.service}:${kind}`);
+  }
+
+  if (unknownCauses !== undefined && !isUnknownCauses(unknownCauses)) return false;
+  const listed = new Map(unknownCauses?.causes.map(row => [unknownCauseKey(row.cause), row.resourceCount]));
+  // Visible resources that belong to the omitted bucket, apart from unlisted external services counted below.
+  let omittedVisible = uncausedRows;
+  if (unknownCauses === undefined) {
+    if (causeRows.size > 0) return false;
+  } else {
+    // Reported unknowns are the visible unknown rows plus at most the omitted rows.
+    const visibleUnknown = resources.rows.filter(row => row.state === 'unknown').length;
+    if (counts.unknown < visibleUnknown || counts.unknown - visibleUnknown > resources.omittedCount) return false;
+    const listedTotal = unknownCauses.causes.reduce((sum, row) => sum + row.resourceCount, 0);
+    if (listedTotal + unknownCauses.omittedResourceCount !== counts.unknown) return false;
+    for (const [key, visible] of causeRows) {
+      const total = listed.get(key);
+      if (total === undefined) {
+        if (!key.startsWith('external-service:')) omittedVisible += visible;
+      } else if (!atLeast(total, visible)) return false;
+    }
+    if (complete) {
+      for (const [key, total] of listed) if ((causeRows.get(key) ?? 0) !== total) return false;
+      // With every row visible and room in the list, every cause is listed; only rows without a cause stay omitted.
+      if (unknownCauses.causes.length < LIMITS.unknownCauses && unknownCauses.omittedResourceCount !== uncausedRows) return false;
+    }
+  }
+
+  const usesExternal = resources.rows.some(row => !!row.external?.length || !!row.externalExclusions?.length || row.creditPath?.kind === 'external');
+  const listedExternal = unknownCauses?.causes.some(row => row.cause.kind === 'external-service') ?? false;
+  if (external === undefined)
+    return !usesExternal && !listedExternal && (unknownCauses === undefined || omittedVisible <= unknownCauses.omittedResourceCount);
+  if (!isExternalMonitoring(external)) return false;
+  const total = RESOURCE_COVERAGE_COUNTS.reduce((sum, key) => sum + counts[key], 0);
+  const services = new Map(external.services.map(row => [row.service, row]));
+  const credited = external.services.reduce((sum, row) => sum + row.creditedCount, 0);
+  if (
+    external.exclusionCount > total ||
+    !atLeast(external.exclusionCount, exclusionRows) ||
+    external.credit.nativeCount + external.credit.externalCount !== counts.confirmedRoute + counts.unconfirmedRoute ||
+    credited !== external.credit.externalCount ||
+    !atLeast(external.credit.nativeCount, nativeRows) ||
+    // A not-monitored tag records an exclusion without establishing the service, so it needs no summary.
+    !resources.rows.every(row => (row.external ?? []).every(entry => services.get(entry.service)?.confidence === 'resource'))
+  )
+    return false;
+  for (const row of external.services) {
+    if (!atLeast(row.creditedCount, creditRows.get(row.service) ?? 0)) return false;
+    for (const evidence of row.evidence) {
+      if (!isOneOf(evidence.kind, MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS)) continue;
+      const visible = evidenceRows.get(`${row.service}:${evidence.kind}`) ?? 0;
+      if (!atLeast(evidence.resourceCount, visible, evidenceComplete)) return false;
+      // Beyond its visible rows, a service can only be on full rows that do not list it and on omitted rows.
+      if (evidence.resourceCount > visible + hiddenCapacity(row.service) + resources.omittedCount) return false;
+    }
+  }
+  for (const key of evidenceRows.keys()) {
+    const [service, kind] = key.split(':');
+    if (!services.get(service as MonitoringReportExternalMonitoring['services'][number]['service'])?.evidence.some(entry => entry.kind === kind))
+      return false;
+  }
+  // Each resource a service leaves unconfirmed or earns credit on carries that service's resource-level evidence.
+  for (const row of external.services) {
+    const resourceEvidence = row.evidence
+      .filter(entry => isOneOf(entry.kind, MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS))
+      .reduce((sum, entry) => sum + entry.resourceCount, 0);
+    if (row.unconfirmedCount + row.creditedCount > resourceEvidence) return false;
+  }
+  // Each service's unconfirmed total is its primary-cause total. Unlisted services share the omitted budget.
+  for (const row of external.services) {
+    const key = unknownCauseKey({ kind: 'external-service', service: row.service });
+    const listedCount = listed.get(key);
+    if (listedCount !== undefined) {
+      if (row.unconfirmedCount !== listedCount || row.confidence !== 'resource') return false;
+    } else {
+      if (!atLeast(row.unconfirmedCount, causeRows.get(key) ?? 0)) return false;
+      omittedVisible += row.unconfirmedCount;
+    }
+  }
+  if (unknownCauses?.causes.some(({ cause }) => cause.kind === 'external-service' && !services.has(cause.service))) return false;
+  return unknownCauses === undefined
+    ? external.services.every(row => row.unconfirmedCount === 0)
+    : omittedVisible <= unknownCauses.omittedResourceCount;
 }
 
 const isPriorityActionId = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -1954,12 +2295,14 @@ function isScopeData(
   value: unknown,
   window: MonitoringReportWindow,
   generation: MonitoringReportEvidenceBinding['artifactGeneration'],
-  provider: ProviderName
+  provider: ProviderName,
+  /** A served response. Only a reader records how it evaluated the coverage; stored evidence never does. */
+  served: boolean
 ): value is MonitoringReportScopeData {
   const { generatedAt } = generation;
   const aws = provider === ProviderName.Aws;
   const allowedSources = aws ? AWS_MONITORING_REPORT_CONFIGURATION_SOURCES : MONITORING_REPORT_CONFIGURATION_SOURCES;
-  const allowedFamilies = aws ? AWS_MONITORING_REPORT_RULE_FAMILIES : MONITORING_REPORT_RULE_FAMILIES;
+  const allowedFamilies = aws ? AWS_MONITORING_REPORT_RULE_FAMILIES : AZURE_RULE_FAMILIES;
   const historySource = aws ? 'alarm-history' : 'alert-instances';
   if (
     !hasShape(
@@ -2157,8 +2500,123 @@ function isScopeData(
           row => row.reviews.every(({ actionId }) => workspaceActionIds.has(actionId)) && row.ruleIds.rows.every(id => logRuleIds.has(id))
         ))) &&
     isConsistentMapAndRules(rules, topology, findings.rows, activity, openAlerts, knownEvidenceSources, hasObservation) &&
-    resolvesConditions(conditions, findings.rows, rules, resourceCoverage)
+    resolvesConditions(conditions, findings.rows, rules, resourceCoverage) &&
+    // External monitoring is published only with its declared source.
+    (resourceCoverage?.external === undefined || sourceCoverage.has('external-monitoring')) &&
+    isConsistentMapEvidence(topology, resourceCoverage, rules) &&
+    (resourceCoverage?.evaluation === undefined || (served && Date.parse(resourceCoverage.evaluation.evaluatedAtUtc) >= Date.parse(generatedAt)))
   );
+}
+
+/**
+ * Map edges agree with the rows and rules the report publishes. External edges need resource-level evidence for every
+ * visible resource they leave, and never claim stronger evidence than the row. Query edges match their rule's family,
+ * and Prometheus rule groups query only a workspace.
+ */
+const PROMETHEUS_WORKSPACE_TYPE = 'microsoft.monitor/accounts';
+
+function isConsistentMapEvidence(
+  topology: MonitoringReportTopology | undefined,
+  coverage: MonitoringReportResourceCoverage | undefined,
+  rules: ReportBoundedRows<MonitoringReportRule> | undefined
+): boolean {
+  if (!topology) return true;
+  const nodes = new Map(topology.nodes.rows.map(node => [node.id, node]));
+  const summaries = new Map(coverage?.external?.services.map(row => [row.service, row]));
+  const rowsById = new Map(coverage?.resources.rows.map(row => [row.target.id, row]));
+  const rulesById = new Map(rules?.rows.map(rule => [rule.id, rule]));
+  // Distinct resources each service's edges claim, by strength, alongside the visible rows with that evidence.
+  /**
+   * Resources each service's rows and edges claim, by strength. Omitted group members have no IDs: they are distinct
+   * from every retained edge source but may be visible rows, so they raise only the edge-side lower bound.
+   */
+  type Claims = { rows: Set<string>; edges: Set<string>; omitted: Map<string, number> };
+  const newClaims = (): Claims => ({ rows: new Set(), edges: new Set(), omitted: new Map() });
+  const claimed = new Map<string, { observed: Claims; configured: Claims; any: Claims }>();
+  const claim = (service: string) => {
+    let entry = claimed.get(service);
+    if (!entry) claimed.set(service, (entry = { observed: newClaims(), configured: newClaims(), any: newClaims() }));
+    return entry;
+  };
+  for (const row of coverage?.resources.rows ?? [])
+    for (const entry of row.external ?? []) {
+      const claims = claim(entry.service);
+      claims.any.rows.add(row.target.id);
+      if (entry.kinds.includes('partner-integration')) claims.observed.rows.add(row.target.id);
+      if (entry.kinds.some(kind => kind !== 'monitoring-tag')) claims.configured.rows.add(row.target.id);
+    }
+  const retainedSources = (id: string): string[] => {
+    const node = nodes.get(id);
+    return node?.kind === 'resource' ? [node.id] : node?.kind === 'resource-group' ? node.members.rows.map(member => member.id) : [];
+  };
+  const omittedMembers = (id: string): number | undefined => {
+    const node = nodes.get(id);
+    return node?.kind === 'resource-group' && node.members.omittedCount > 0 ? node.members.omittedCount : undefined;
+  };
+  for (const edge of topology.edges.rows) {
+    const to = nodes.get(edge.to);
+    if (to?.kind !== 'external-service') continue;
+    const claims = claim(to.service);
+    const levels =
+      edge.evidence === 'observed'
+        ? [claims.any, claims.configured, claims.observed]
+        : edge.evidence === 'configured'
+          ? [claims.any, claims.configured]
+          : [claims.any];
+    for (const level of levels) {
+      for (const id of retainedSources(edge.from)) level.edges.add(id);
+      // Keyed by group, so several edges from one group count its omitted members once.
+      const omitted = omittedMembers(edge.from);
+      if (omitted !== undefined) level.omitted.set(edge.from, omitted);
+    }
+  }
+  const lowerBound = ({ rows, edges, omitted }: Claims) => {
+    let hidden = 0;
+    for (const count of omitted.values()) hidden += count;
+    return Math.max(new Set([...rows, ...edges]).size, edges.size + hidden);
+  };
+  // A summary supports at most as many resources as its counts: partner lists for observed flow, any kind other than a
+  // tag for configured paths, and any resource-level kind for inferred ones.
+  for (const [service, { observed, configured, any }] of claimed) {
+    const evidence = (summaries.get(service as MonitoringReportExternalMonitoring['services'][number]['service'])?.evidence ?? []).filter(entry =>
+      isOneOf(entry.kind, MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS)
+    );
+    const sum = (rows: typeof evidence) => rows.reduce((total, entry) => total + entry.resourceCount, 0);
+    const partner = sum(evidence.filter(entry => entry.kind === 'partner-integration'));
+    const nonTag = sum(evidence.filter(entry => entry.kind !== 'monitoring-tag'));
+    if (lowerBound(observed) > partner || lowerBound(configured) > nonTag || lowerBound(any) > sum(evidence)) return false;
+  }
+  const hasPrometheusRule = rules === undefined || rules.omittedCount > 0 || rules.rows.some(rule => rule.family === 'prometheus-rule-groups');
+  return topology.edges.rows.every(edge => {
+    const from = nodes.get(edge.from);
+    const to = nodes.get(edge.to);
+    if (edge.kind === 'queries') {
+      // Prometheus rule groups query an Azure Monitor workspace, never a Log Analytics workspace.
+      if (edge.source === 'prometheus-rule-groups' && (to?.kind !== 'workspace' || to.resourceType !== PROMETHEUS_WORKSPACE_TYPE)) return false;
+      // Prometheus queries come only from rule groups, and rule groups only make Prometheus queries.
+      const rule = from?.kind === 'alert-rule' && from.ruleId !== undefined ? rulesById.get(from.ruleId) : undefined;
+      // A complete rule list without a rule group leaves no source for a Prometheus query.
+      if (rule === undefined) return edge.source !== 'prometheus-rule-groups' || hasPrometheusRule;
+      return (rule.family === 'prometheus-rule-groups') === (edge.source === 'prometheus-rule-groups');
+    }
+    if (to?.kind !== 'external-service') return true;
+    const { service } = to;
+    // An external edge needs resource-level evidence in the published summary, and observed flow needs a partner list.
+    const summary = summaries.get(service);
+    if (summary?.confidence !== 'resource') return false;
+    if (edge.evidence === 'observed' && !summary.evidence.some(entry => entry.kind === 'partner-integration' && entry.resourceCount > 0))
+      return false;
+    return retainedSources(edge.from).every(id => {
+      const row = rowsById.get(id);
+      if (row === undefined) return true;
+      const entry = row.external?.find(item => item.service === service);
+      // A full service list may omit this service.
+      if (entry === undefined) return (row.external?.length ?? 0) === LIMITS.rowExternalServices;
+      // A declared tag draws an inferred edge, and configured evidence never claims observed flow.
+      if (entry.path === 'declared') return edge.evidence === 'inferred';
+      return entry.path === 'observed' || edge.evidence !== 'observed';
+    });
+  });
 }
 
 function resolvesProcessingRules(
@@ -2552,7 +3010,7 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
   if (expected && !matchesEvidenceBinding({ companyId: value.companyId, scope: value.scope, artifactGeneration: value.artifactGeneration }, expected))
     return false;
 
-  if (!isScopeData(value.report, value.window, value.artifactGeneration, value.scope.providerName)) return false;
+  if (!isScopeData(value.report, value.window, value.artifactGeneration, value.scope.providerName, false)) return false;
   if (value.scope.providerName === ProviderName.Aws) {
     return (
       !Object.prototype.hasOwnProperty.call(value, 'externalTopologyScopes') &&
@@ -2568,7 +3026,10 @@ export function isMonitoringReportEvidence(value: unknown, expected?: Monitoring
   if (value.externalTopologyScopes === undefined) return true;
   const topology = value.report.topology;
   if (!topology) return false;
-  const nodeIds = new Set(topology.nodes.rows.filter(node => node.kind !== 'resource-group').map(node => node.id));
+  // Group nodes and external services are local to the report scope.
+  const nodeIds = new Set(
+    topology.nodes.rows.filter(node => node.kind !== 'resource-group' && node.kind !== 'external-service').map(node => node.id)
+  );
   const workspaceArchitectureIds = new Set(
     value.report.workspaceArchitecture?.workspaces.rows.flatMap(row => [row.workspace.id, ...row.applicationInsights.rows.map(app => app.id)])
   );
@@ -2612,7 +3073,7 @@ export function isMonitoringReportResponse(value: unknown): value is MonitoringR
         result.state === 'available' &&
         isScope(result.scope) &&
         isGeneration(result.artifactGeneration) &&
-        isScopeData(result.report, window, result.artifactGeneration, result.scope.providerName)
+        isScopeData(result.report, window, result.artifactGeneration, result.scope.providerName, true)
       );
     }) && isUnique(value.results, result => `${result.scope.providerName}:${result.scope.providerScopeId.toLowerCase()}`)
   );

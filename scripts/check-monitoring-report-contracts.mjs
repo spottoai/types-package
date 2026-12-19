@@ -2108,3 +2108,763 @@ describe('monitoring logging waves', () => {
     assert.deepEqual(dropped, [1]);
   });
 });
+
+describe('external monitoring', () => {
+  const externalSource = {
+    source: 'external-monitoring',
+    coverage: { state: 'complete', observedAtUtc: window.throughExclusive, generationId: 'external-one' },
+  };
+  const sources = [...fixture.report.sources, externalSource];
+  const signals = state => esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({ signal, state }));
+  const native = {
+    target: { kind: 'resource', id: 'vm-native', label: 'Native VM' },
+    resourceType: 'microsoft.compute/virtualmachines',
+    environment: { value: 'production', source: 'approved-tag' },
+    state: 'confirmed-route',
+    signals: signals('configured'),
+    creditPath: { kind: 'native' },
+  };
+  const agent = {
+    target: { kind: 'resource', id: 'vm-agent', label: 'Datadog VM' },
+    resourceType: 'microsoft.compute/virtualmachines',
+    environment: { value: 'production', source: 'approved-tag' },
+    state: 'unknown',
+    coverageReason: 'external-monitoring-unverified',
+    signals: signals('unknown'),
+    external: [{ service: 'datadog', kinds: ['agent-extension'], path: 'configured' }],
+    primaryCause: { kind: 'external-service', service: 'datadog' },
+  };
+  const ruleId = 'rule-health';
+  const scoped = {
+    target: { kind: 'resource', id: 'sql-scoped', label: 'Database' },
+    resourceType: 'microsoft.sql/servers',
+    environment: { value: 'production', source: 'approved-tag' },
+    state: 'unknown',
+    coverageReason: 'alert-scope-unverified',
+    signals: signals('unknown'),
+    primaryCause: { kind: 'rule', ruleId },
+    // Secondary rules that could also reach the resource; the primary rule is not repeated.
+    uncertaintyRuleIds: ['rule-secondary'],
+    platformHealthRuleIds: ['rule-platform'],
+    externalExclusions: ['datadog'],
+  };
+  const counts = { confirmedRoute: 1, unconfirmedRoute: 0, noAlert: 0, unknown: 2, excluded: 0 };
+  const external = {
+    services: [
+      {
+        service: 'datadog',
+        role: 'monitoring',
+        confidence: 'resource',
+        evidence: [
+          { kind: 'agent-extension', resourceCount: 1, failedCount: 1 },
+          { kind: 'monitoring-tag', resourceCount: 0, failedCount: 0 },
+        ],
+        unconfirmedCount: 1,
+        creditedCount: 0,
+      },
+      {
+        service: 'grafana',
+        role: 'monitoring',
+        confidence: 'possible',
+        evidence: [{ kind: 'alert-relay', resourceCount: 0, failedCount: 0 }],
+        unconfirmedCount: 0,
+        creditedCount: 0,
+      },
+    ],
+    exclusionCount: 1,
+    sources: [
+      { kind: 'agent-extension', coverage: externalSource.coverage },
+      { kind: 'partner-integration', coverage: { state: 'permission-denied' } },
+      { kind: 'integration-identity', coverage: { ...externalSource.coverage, state: 'partial', reason: 'truncated' } },
+    ],
+    credit: { nativeCount: 1, externalCount: 0 },
+  };
+  const unknownCauses = {
+    causes: [
+      { cause: { kind: 'external-service', service: 'datadog' }, resourceCount: 1 },
+      { cause: { kind: 'rule', ruleId }, resourceCount: 1 },
+    ],
+    omittedResourceCount: 0,
+  };
+  const coverage = {
+    version: 'azure-resource-coverage-v1',
+    counts,
+    byEnvironment: [{ environment: 'production', counts }],
+    resources: rows(native, agent, scoped),
+    signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({ signal, configured: 1, missing: 0, unknown: 2, notApplicable: 0 })),
+    unknownCauses,
+    external,
+  };
+  const valid = (resourceCoverage, extra = {}) => cjs.isMonitoringReportEvidence(withReport({ sources, resourceCoverage, ...extra }));
+  const withRows = (...items) => ({ ...coverage, resources: rows(...items) });
+
+  test('publishes detected services, causes and credit beside the native coverage', () => {
+    assert.equal(valid(coverage), true);
+    assert.equal(esm.isMonitoringReportEvidence(withReport({ sources, resourceCoverage: coverage })), true);
+    assert.equal(esm.isMonitoringReportResponse(publicProjection({ ...fixture.report, sources, resourceCoverage: coverage })), true);
+  });
+
+  test('requires the declared external-monitoring source', () => {
+    assert.equal(cjs.isMonitoringReportEvidence(withReport({ resourceCoverage: coverage })), false);
+    assert.equal(cjs.isMonitoringReportEvidence(withReport({ sources, resourceCoverage: { ...coverage, external: undefined } })), false);
+  });
+
+  test('keeps causes and totals reconciled with the full inventory', () => {
+    assert.equal(valid({ ...coverage, unknownCauses: { ...unknownCauses, omittedResourceCount: 1 } }), false);
+    // With every row visible and room in the list, an omitted cause is never allowed.
+    assert.equal(valid({ ...coverage, unknownCauses: { causes: unknownCauses.causes.slice(1), omittedResourceCount: 1 } }), false);
+    // With rows omitted, unlisted causes are accounted for in the omitted count.
+    const capped = { ...coverage, resources: { totalCount: 3, omittedCount: 1, rows: [native, scoped] } };
+    assert.equal(valid({ ...capped, unknownCauses: { causes: unknownCauses.causes.slice(1), omittedResourceCount: 1 } }), true);
+    assert.equal(valid({ ...capped, unknownCauses: { causes: unknownCauses.causes.slice(1), omittedResourceCount: 0 } }), false);
+    // Visible rows must agree with the listed causes.
+    const twoAgents = withRows(native, agent, { ...agent, target: { ...agent.target, id: 'vm-agent-2' } });
+    assert.equal(valid(twoAgents), false);
+    // Two unlisted services cannot both claim the one omitted resource.
+    const newRelic = { ...external.services[0], service: 'new-relic', evidence: [{ kind: 'agent-extension', resourceCount: 1, failedCount: 0 }] };
+    const sharedBudget = {
+      ...capped,
+      resources: { totalCount: 3, omittedCount: 2, rows: [native] },
+      unknownCauses: { causes: [unknownCauses.causes[1]], omittedResourceCount: 1 },
+      external: { ...external, services: [{ ...external.services[0], evidence: [{ kind: 'agent-extension', resourceCount: 1, failedCount: 0 }] }, newRelic] },
+    };
+    assert.equal(valid(sharedBudget), false);
+    // A listed external cause needs the external summary even when its rows are omitted.
+    assert.equal(valid({ ...capped, external: undefined, resources: { totalCount: 3, omittedCount: 2, rows: [native] } }), false);
+    // Credit and exclusions must account for the visible rows.
+    assert.equal(valid({ ...coverage, external: { ...external, exclusionCount: 0 } }), false);
+    // With every row visible, an unlisted service still matches its visible causes.
+    const fullList = Array.from({ length: 50 }, (_, index) => ({ cause: { kind: 'rule', ruleId: `rule-${index}` }, resourceCount: 1 }));
+    const ruleRows = fullList.map(({ cause }, index) => ({ ...scoped, externalExclusions: undefined, target: { ...scoped.target, id: `sql-${index}` }, primaryCause: cause, uncertaintyRuleIds: undefined }));
+    const fullCounts = { ...counts, unknown: 51 };
+    const full = {
+      ...coverage,
+      counts: fullCounts,
+      byEnvironment: [{ environment: 'production', counts: fullCounts }],
+      signals: coverage.signals.map(signal => ({ ...signal, unknown: 51 })),
+      resources: rows(native, agent, ...ruleRows),
+      unknownCauses: { causes: fullList, omittedResourceCount: 1 },
+      external: { ...external, exclusionCount: 0 },
+    };
+    assert.equal(valid(full), true);
+    const silent = { ...full.external, services: [{ ...external.services[0], unconfirmedCount: 0 }, external.services[1]] };
+    assert.equal(valid({ ...full, external: silent }), false);
+    assert.equal(valid({ ...coverage, unknownCauses: undefined }), false);
+    const duplicate = { causes: [unknownCauses.causes[0], unknownCauses.causes[0]], omittedResourceCount: 0 };
+    assert.equal(valid({ ...coverage, unknownCauses: duplicate }), false);
+    assert.equal(valid({ ...coverage, external: { ...external, credit: { nativeCount: 0, externalCount: 0 } } }), false);
+    const datadog = { ...external.services[0], unconfirmedCount: 2 };
+    assert.equal(valid({ ...coverage, external: { ...external, services: [datadog, external.services[1]] } }), false);
+  });
+
+  test('ties the external reason, the primary cause and the evidence together', () => {
+    assert.equal(valid(withRows(native, { ...agent, coverageReason: 'alert-scope-unverified' }, scoped)), false);
+    assert.equal(valid(withRows(native, { ...agent, coverageReason: undefined }, scoped)), false);
+    assert.equal(valid(withRows(native, { ...agent, external: undefined }, scoped)), false);
+    assert.equal(valid(withRows(native, { ...agent, primaryCause: undefined }, scoped)), false);
+    assert.equal(valid(withRows(native, agent, { ...scoped, primaryCause: { kind: 'rule', ruleId: 'rule-secondary' } })), false);
+    // A rule that could still reach the resource outranks an external service.
+    assert.equal(valid(withRows(native, { ...agent, uncertaintyRuleIds: [ruleId] }, scoped)), false);
+    // A resource can be reached by more secondary rules than the evidence-reference cap.
+    const reached = Array.from({ length: 13 }, (_, index) => `rule-reach-${index}`);
+    assert.equal(valid(withRows(native, agent, { ...scoped, uncertaintyRuleIds: reached })), true);
+    // Malformed lists are rejected rather than throwing.
+    assert.equal(valid(withRows(native, agent, { ...scoped, uncertaintyRuleIds: null })), false);
+    assert.equal(valid(withRows({ ...native, uncertaintyRuleIds: [ruleId] }, agent, scoped)), false);
+    assert.equal(valid(withRows({ ...native, primaryCause: { kind: 'configuration' } }, agent, scoped)), false);
+  });
+
+  test('classifies evidence paths and keeps presence-only evidence off rows', () => {
+    const tagOnly = { service: 'datadog', kinds: ['monitoring-tag'], path: 'declared' };
+    const tagSummary = {
+      ...external.services[0],
+      evidence: [
+        { kind: 'agent-extension', resourceCount: 0, failedCount: 1 },
+        { kind: 'monitoring-tag', resourceCount: 1, failedCount: 0 },
+      ],
+    };
+    // Scoped carries a Datadog exclusion, so tag evidence for Datadog lives on the agent row only.
+    const tagged = { ...withRows(native, { ...agent, external: [tagOnly] }, scoped), external: { ...external, services: [tagSummary, external.services[1]] } };
+    assert.equal(valid(tagged), true);
+    // A summary must report at least the visible resources for each evidence kind.
+    assert.equal(valid(withRows(native, { ...agent, external: [tagOnly] }, scoped)), false);
+    // Partner lists show data flow, so their evidence is observed.
+    const partner = { service: 'datadog', kinds: ['partner-integration'], path: 'observed' };
+    const partnerSummary = { ...external.services[0], evidence: [{ kind: 'partner-integration', resourceCount: 1, failedCount: 0 }] };
+    const partnered = { ...withRows(native, { ...agent, external: [partner] }, scoped), external: { ...external, services: [partnerSummary, external.services[1]] } };
+    assert.equal(valid(partnered), true);
+    assert.equal(valid({ ...partnered, resources: rows(native, { ...agent, external: [{ ...partner, path: 'configured' }] }, scoped) }), false);
+    // A denied partner list can still show the integration exists, as possible presence.
+    const denied = { ...external.services[0], service: 'dynatrace', confidence: 'possible', evidence: [{ kind: 'partner-integration', resourceCount: 0, failedCount: 0 }], unconfirmedCount: 0 };
+    assert.equal(valid({ ...coverage, external: { ...external, services: [...external.services, denied] } }), true);
+    assert.equal(valid(withRows(native, { ...agent, external: [{ ...tagOnly, path: 'configured' }] }, scoped)), false);
+    assert.equal(valid(withRows(native, { ...agent, external: [{ ...agent.external[0], path: 'observed' }] }, scoped)), false);
+    assert.equal(valid(withRows(native, { ...agent, external: [{ ...agent.external[0], kinds: ['alert-relay'] }] }, scoped)), false);
+    const grafana = { service: 'grafana', kinds: ['agent-extension'], path: 'configured' };
+    assert.equal(valid(withRows(native, { ...agent, external: [...agent.external, grafana] }, scoped)), false);
+    const possibleWithCount = { ...external.services[1], unconfirmedCount: 1 };
+    assert.equal(valid({ ...coverage, external: { ...external, services: [external.services[0], possibleWithCount] } }), false);
+  });
+
+  test('a full per-row service list may omit services', () => {
+    const services = ['dynatrace', 'new-relic', 'splunk', 'elastic'];
+    const saturated = { ...agent, external: services.map(service => ({ service, kinds: ['agent-extension'], path: 'configured' })), primaryCause: { kind: 'external-service', service: 'dynatrace' } };
+    const other = { ...native, target: { ...native.target, id: 'vm-datadog' }, external: [{ service: 'datadog', kinds: ['agent-extension'], path: 'configured' }] };
+    const summary = service => ({
+      service,
+      role: 'monitoring',
+      confidence: 'resource',
+      // Datadog also runs on the full row, which has no room to list it.
+      evidence: [{ kind: 'agent-extension', resourceCount: service === 'datadog' ? 2 : 1, failedCount: 0 }],
+      unconfirmedCount: service === 'dynatrace' ? 1 : 0,
+      creditedCount: 0,
+    });
+    const satCounts = { ...counts, confirmedRoute: 2 };
+    const sat = {
+      ...coverage,
+      counts: satCounts,
+      byEnvironment: [{ environment: 'production', counts: satCounts }],
+      signals: coverage.signals.map(signal => ({ ...signal, configured: 2 })),
+      resources: rows(native, saturated, scoped, other),
+      unknownCauses: { causes: [{ cause: { kind: 'external-service', service: 'dynatrace' }, resourceCount: 1 }, unknownCauses.causes[1]], omittedResourceCount: 0 },
+      external: { ...external, services: [...services, 'datadog'].map(summary), credit: { nativeCount: 2, externalCount: 0 } },
+    };
+    assert.equal(valid(sat), true);
+    // Only one full row lacks Datadog, so it can account for one more resource, not two.
+    const tooMany = sat.external.services.map(row => (row.service === 'datadog' ? { ...row, evidence: [{ ...row.evidence[0], resourceCount: 3 }] } : row));
+    assert.equal(valid({ ...sat, external: { ...sat.external, services: tooMany } }), false);
+    // Without a full row, the totals match the rows exactly.
+    const unsaturated = { ...sat, resources: rows(native, { ...saturated, external: saturated.external.slice(0, 3) }, scoped, other) };
+    assert.equal(valid({ ...unsaturated, external: { ...sat.external, services: [...services.slice(0, 3), 'datadog'].map(summary) } }), false);
+  });
+
+  test('accepts empty optional lists and every owner exclusion', () => {
+    assert.equal(valid(withRows({ ...native, external: [], externalExclusions: [], platformHealthRuleIds: [], uncertaintyRuleIds: [] }, agent, scoped)), true);
+    assert.equal(valid(withRows({ ...native, uncertaintyRuleIds: ['rule-x'] }, agent, scoped)), false);
+    const everything = ['datadog', 'dynatrace', 'new-relic', 'elastic', 'splunk'];
+    const noAlert = { confirmedRoute: 0, unconfirmedRoute: 0, noAlert: 1, unknown: 0, excluded: 0 };
+    const excluded = {
+      ...coverage,
+      counts: noAlert,
+      byEnvironment: [{ environment: 'production', counts: noAlert }],
+      signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({ signal, configured: 0, missing: 1, unknown: 0, notApplicable: 0 })),
+      resources: rows({ ...native, state: 'no-alert', creditPath: undefined, signals: signals('missing'), externalExclusions: everything }),
+      unknownCauses: undefined,
+      external: { services: [], exclusionCount: 1, sources: external.sources, credit: { nativeCount: 0, externalCount: 0 } },
+    };
+    assert.equal(valid(excluded), true);
+  });
+
+  test('bounds evidence by the rows that could hold it, visible or omitted', () => {
+    const capped = { ...coverage, resources: { totalCount: 4, omittedCount: 1, rows: [native, agent, scoped] } };
+    const cappedCounts = { ...counts, noAlert: 1 };
+    const base = {
+      ...capped,
+      counts: cappedCounts,
+      byEnvironment: [{ environment: 'production', counts: cappedCounts }],
+      signals: coverage.signals.map(signal => ({ ...signal, missing: 1 })),
+    };
+    const withAgents = count => ({
+      ...base,
+      external: { ...external, services: [{ ...external.services[0], evidence: [{ kind: 'agent-extension', resourceCount: count, failedCount: 0 }] }, external.services[1]] },
+    });
+    assert.equal(valid(withAgents(2)), true);
+    assert.equal(valid(withAgents(3)), false);
+    // Unconfirmed resources each carry the service's evidence.
+    const inflated = withAgents(1);
+    const datadog = { ...inflated.external.services[0], unconfirmedCount: 2 };
+    assert.equal(
+      valid({
+        ...inflated,
+        unknownCauses: { causes: [{ ...unknownCauses.causes[0], resourceCount: 2 }, unknownCauses.causes[1]], omittedResourceCount: 0 },
+        counts: { ...cappedCounts, unknown: 3, noAlert: 0 },
+        byEnvironment: [{ environment: 'production', counts: { ...cappedCounts, unknown: 3, noAlert: 0 } }],
+        signals: coverage.signals.map(signal => ({ ...signal, unknown: 3 })),
+        external: { ...inflated.external, services: [datadog, external.services[1]] },
+      }),
+      false
+    );
+  });
+
+  test('a not-monitored tag needs no detected service', () => {
+    const tagOnlyExclusion = { ...native, state: 'no-alert', creditPath: undefined, signals: signals('missing'), externalExclusions: ['datadog'] };
+    const noAlert = { confirmedRoute: 0, unconfirmedRoute: 0, noAlert: 1, unknown: 0, excluded: 0 };
+    const report = {
+      ...coverage,
+      counts: noAlert,
+      byEnvironment: [{ environment: 'production', counts: noAlert }],
+      signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({ signal, configured: 0, missing: 1, unknown: 0, notApplicable: 0 })),
+      resources: rows(tagOnlyExclusion),
+      unknownCauses: undefined,
+      external: { services: [], exclusionCount: 1, sources: external.sources, credit: { nativeCount: 0, externalCount: 0 } },
+    };
+    assert.equal(valid(report), true);
+  });
+
+  test('tier uncertainty is an eligibility cause', () => {
+    const tierRow = kind => ({ ...scoped, coverageReason: 'monitoring-tier-unverified', primaryCause: { kind }, uncertaintyRuleIds: undefined });
+    const tierReport = kind => ({
+      ...withRows(native, agent, tierRow(kind)),
+      unknownCauses: { causes: [unknownCauses.causes[0], { cause: { kind }, resourceCount: 1 }], omittedResourceCount: 0 },
+    });
+    assert.equal(valid(tierReport('eligibility')), true);
+    assert.equal(valid(tierReport('configuration')), false);
+  });
+
+  test('rejects malformed cause lists and phantom unknowns without throwing', () => {
+    assert.equal(valid({ ...coverage, unknownCauses: { omittedResourceCount: 0 } }), false);
+    assert.equal(valid({ ...coverage, unknownCauses: { causes: [null], omittedResourceCount: 0 } }), false);
+    // Two reported unknowns cannot hide in one omitted row when only one visible row is unknown.
+    const oneUnknown = { ...coverage, resources: { totalCount: 3, omittedCount: 1, rows: [native, agent] } };
+    const phantom = { ...counts, unknown: 3 };
+    assert.equal(
+      valid({
+        ...oneUnknown,
+        counts: phantom,
+        byEnvironment: [{ environment: 'production', counts: phantom }],
+        signals: coverage.signals.map(signal => ({ ...signal, unknown: 3 })),
+        unknownCauses: { causes: unknownCauses.causes, omittedResourceCount: 1 },
+      }),
+      false
+    );
+  });
+
+  test('a not-monitored tag removes only that service tag evidence', () => {
+    const excludedTag = { ...agent, externalExclusions: ['datadog'], external: [{ service: 'datadog', kinds: ['monitoring-tag'], path: 'declared' }] };
+    assert.equal(valid(withRows(native, excludedTag, scoped)), false);
+    const twoExclusions = withRows(native, { ...agent, externalExclusions: ['datadog'] }, scoped);
+    assert.equal(valid({ ...twoExclusions, external: { ...external, exclusionCount: 2 } }), true);
+    assert.equal(valid(twoExclusions), false);
+  });
+
+  test('an answered service earns external credit with provenance', () => {
+    const confirmed = { ...agent, state: 'confirmed-route', coverageReason: undefined, primaryCause: undefined, signals: signals('configured') };
+    const answered = {
+      ...coverage,
+      counts: { ...counts, confirmedRoute: 2, unknown: 1 },
+      byEnvironment: [{ environment: 'production', counts: { ...counts, confirmedRoute: 2, unknown: 1 } }],
+      signals: coverage.signals.map(signal => ({ ...signal, configured: 2, unknown: 1 })),
+      resources: rows(native, { ...confirmed, creditPath: { kind: 'external', service: 'datadog' } }, scoped),
+      unknownCauses: { causes: [unknownCauses.causes[1]], omittedResourceCount: 0 },
+      external: {
+        ...external,
+        services: [{ ...external.services[0], unconfirmedCount: 0, creditedCount: 1 }, external.services[1]],
+        credit: { nativeCount: 1, externalCount: 1 },
+      },
+    };
+    assert.equal(valid(answered), true);
+    assert.equal(valid({ ...answered, resources: rows(native, { ...confirmed, creditPath: { kind: 'external', service: 'dynatrace' } }, scoped) }), false);
+    assert.equal(valid({ ...answered, resources: rows(native, { ...agent, creditPath: { kind: 'external', service: 'datadog' } }, scoped) }), false);
+    // Totals that contradict the visible credit paths are rejected.
+    const nativeOnly = { ...answered.external, services: [{ ...answered.external.services[0], creditedCount: 0 }, external.services[1]], credit: { nativeCount: 2, externalCount: 0 } };
+    assert.equal(valid({ ...answered, external: nativeOnly }), false);
+  });
+
+  test('external services are scope-local map nodes reached only from external evidence', () => {
+    const node = { id: 'svc-datadog', kind: 'external-service', label: 'Datadog', service: 'datadog' };
+    const resource = { id: 'vm-agent', kind: 'resource', label: 'Datadog VM', pathState: 'unknown' };
+    const edge = { id: 'edge-datadog', kind: 'sends-telemetry', from: 'vm-agent', to: 'svc-datadog', evidence: 'configured', source: 'external-monitoring' };
+    const topology = (nodes, edges) => ({ nodes: rows(...nodes), edges: rows(...edges) });
+    const withMap = (map, extra = {}) => cjs.isMonitoringReportEvidence({ ...withReport({ sources, resourceCoverage: coverage, topology: map }), ...extra });
+    assert.equal(withMap(topology([resource, node], [edge])), true);
+    assert.equal(withMap(topology([resource, node], [{ ...edge, evidence: 'inferred' }])), true);
+    assert.equal(cjs.isMonitoringReportEvidence(withReport({ topology: topology([resource, node], [edge]) })), false);
+    // An external edge needs the published summary.
+    assert.equal(cjs.isMonitoringReportEvidence(withReport({ sources, topology: topology([resource, node], [edge]) })), false);
+    assert.equal(withMap(topology([resource, node], [{ ...edge, source: 'telemetry' }])), false);
+    assert.equal(withMap(topology([resource, node, { ...node, id: 'svc-datadog-2' }], [edge])), false);
+    assert.equal(withMap(topology([resource, { ...node, service: 'unknown-vendor' }], [edge])), false);
+    // With coverage published, edges agree with the rows and the service summaries.
+    assert.equal(valid(coverage, { topology: topology([resource, node], [edge]) }), true);
+    assert.equal(valid(coverage, { topology: topology([resource, node], [{ ...edge, evidence: 'observed' }]) }), false);
+    const grafana = { ...node, id: 'svc-grafana', label: 'Grafana', service: 'grafana' };
+    assert.equal(valid(coverage, { topology: topology([resource, grafana], [{ ...edge, to: 'svc-grafana' }]) }), false);
+    const group = {
+      id: 'vm-group',
+      kind: 'resource-group',
+      label: 'Virtual machines',
+      resourceType: 'microsoft.compute/virtualmachines',
+      pathState: 'unknown',
+      members: rows({ kind: 'resource', id: 'vm-agent', label: 'Datadog VM' }, { kind: 'resource', id: 'vm-native', label: 'Native VM' }),
+    };
+    assert.equal(valid(coverage, { topology: topology([group, node], [{ ...edge, from: 'vm-group' }]) }), false);
+    const tagged = {
+      ...withRows(native, { ...agent, external: [{ service: 'datadog', kinds: ['monitoring-tag'], path: 'declared' }] }, scoped),
+      external: {
+        ...external,
+        services: [
+          {
+            ...external.services[0],
+            evidence: [
+              { kind: 'agent-extension', resourceCount: 0, failedCount: 1 },
+              { kind: 'monitoring-tag', resourceCount: 1, failedCount: 0 },
+            ],
+          },
+          external.services[1],
+        ],
+      },
+    };
+    assert.equal(valid(tagged, { topology: topology([resource, node], [{ ...edge, evidence: 'inferred' }]) }), true);
+    assert.equal(valid(tagged, { topology: topology([resource, node], [edge]) }), false);
+    // Observed flow on a row that is not visible still needs a partner list in the summary.
+    const hiddenSource = { ...resource, id: 'vm-hidden', label: 'Hidden VM' };
+    const capped = { ...coverage, resources: { totalCount: 4, omittedCount: 1, rows: [native, agent, scoped] } };
+    const cappedCounts = { ...counts, noAlert: 1 };
+    const cappedCoverage = {
+      ...capped,
+      counts: cappedCounts,
+      byEnvironment: [{ environment: 'production', counts: cappedCounts }],
+      signals: coverage.signals.map(signal => ({ ...signal, missing: 1 })),
+    };
+    assert.equal(valid(cappedCoverage), true);
+    // The hidden VM's edge is a second Datadog resource, so the summary must count it.
+    assert.equal(valid(cappedCoverage, { topology: topology([hiddenSource, node], [{ ...edge, from: 'vm-hidden' }]) }), false);
+    const twoAgents = { ...external.services[0], evidence: [{ kind: 'agent-extension', resourceCount: 2, failedCount: 1 }, external.services[0].evidence[1]] };
+    cappedCoverage.external = { ...external, services: [twoAgents, external.services[1]] };
+    const observedHidden = topology([hiddenSource, node], [{ ...edge, from: 'vm-hidden', evidence: 'observed' }]);
+    assert.equal(valid(cappedCoverage, { topology: topology([hiddenSource, node], [{ ...edge, from: 'vm-hidden' }]) }), true);
+    assert.equal(valid(cappedCoverage, { topology: observedHidden }), false);
+    // One partner-observed resource cannot support an observed edge from a second resource.
+    const partner = { service: 'datadog', kinds: ['partner-integration'], path: 'observed' };
+    const fullRow = {
+      ...native,
+      target: { ...native.target, id: 'vm-full' },
+      external: ['dynatrace', 'new-relic', 'splunk', 'elastic'].map(service => ({ service, kinds: ['agent-extension'], path: 'configured' })),
+    };
+    const fullSummaries = ['dynatrace', 'new-relic', 'splunk', 'elastic'].map(service => ({
+      service,
+      role: 'monitoring',
+      confidence: 'resource',
+      evidence: [{ kind: 'agent-extension', resourceCount: 1, failedCount: 0 }],
+      unconfirmedCount: 0,
+      creditedCount: 0,
+    }));
+    const partnerCounts = { ...counts, confirmedRoute: 2 };
+    const partnered = {
+      ...coverage,
+      counts: partnerCounts,
+      byEnvironment: [{ environment: 'production', counts: partnerCounts }],
+      signals: coverage.signals.map(signal => ({ ...signal, configured: 2 })),
+      resources: rows(native, { ...agent, external: [partner] }, scoped, fullRow),
+      external: {
+        ...external,
+        services: [{ ...external.services[0], evidence: [{ kind: 'partner-integration', resourceCount: 1, failedCount: 0 }] }, external.services[1], ...fullSummaries],
+        credit: { nativeCount: 2, externalCount: 0 },
+      },
+    };
+    const fullNode = { ...resource, id: 'vm-full', label: 'Full VM' };
+    assert.equal(valid(partnered), true);
+    assert.equal(valid(partnered, { topology: topology([fullNode, node], [{ ...edge, from: 'vm-full', evidence: 'observed' }]) }), false);
+    // Omitted group members are distinct resources that the summary must support.
+    const pair = { ...group, members: { totalCount: 2, omittedCount: 1, rows: [{ kind: 'resource', id: 'vm-agent', label: 'Datadog VM' }] } };
+    const partnerOnly = { ...partnered, resources: rows(native, { ...agent, external: [partner] }, scoped) };
+    partnerOnly.external = { ...partnered.external, services: partnered.external.services.slice(0, 2) };
+    partnerOnly.counts = counts;
+    partnerOnly.byEnvironment = coverage.byEnvironment;
+    partnerOnly.signals = coverage.signals;
+    partnerOnly.external.credit = external.credit;
+    assert.equal(valid(partnerOnly, { topology: topology([{ ...resource }, node], [{ ...edge, evidence: 'observed' }]) }), true);
+    assert.equal(valid(partnerOnly, { topology: topology([pair, node], [{ ...edge, from: 'vm-group', evidence: 'observed' }]) }), false);
+    // An omitted member may be a visible row, so it is not counted twice.
+    const twoPartners = {
+      ...partnerOnly,
+      counts: partnered.counts,
+      byEnvironment: partnered.byEnvironment,
+      signals: partnered.signals,
+      resources: rows(native, { ...agent, external: [partner] }, scoped, { ...native, target: { ...native.target, id: 'vm-partner-2' }, external: [partner] }),
+      external: {
+        ...partnerOnly.external,
+        services: [{ ...partnerOnly.external.services[0], evidence: [{ kind: 'partner-integration', resourceCount: 2, failedCount: 0 }] }, external.services[1]],
+        credit: { nativeCount: 2, externalCount: 0 },
+      },
+    };
+    assert.equal(valid(twoPartners), true);
+    assert.equal(valid(twoPartners, { topology: topology([pair, node], [{ ...edge, from: 'vm-group', evidence: 'observed' }]) }), true);
+    // Two edges from the same group count its omitted member once.
+    const both = [
+      { ...edge, from: 'vm-group', evidence: 'observed' },
+      { ...edge, id: 'edge-datadog-2', from: 'vm-group', evidence: 'configured' },
+    ];
+    assert.equal(valid(twoPartners, { topology: topology([pair, node], both) }), true);
+    // A huge omitted member count is rejected without allocating.
+    const huge = { ...pair, members: { totalCount: 4294967297, omittedCount: 4294967296, rows: pair.members.rows } };
+    assert.equal(valid(partnerOnly, { topology: topology([huge, node], [{ ...edge, from: 'vm-group', evidence: 'observed' }]) }), false);
+    // Inferred edges also need evidence for each resource they leave.
+    assert.equal(valid(tagged, { topology: topology([hiddenSource, node], [{ ...edge, from: 'vm-hidden', evidence: 'inferred' }]) }), false);
+    // A tag-only summary supports inferred edges, never configured ones.
+    assert.equal(valid(tagged, { topology: topology([hiddenSource, node], [{ ...edge, from: 'vm-hidden' }]) }), false);
+    const otherScope = { providerName: 'azure', providerScopeId: '22222222-2222-4222-8222-222222222222' };
+    assert.equal(withMap(topology([resource, node], [edge]), { externalTopologyScopes: [{ nodeId: 'svc-datadog', scope: otherScope }] }), false);
+  });
+});
+
+describe('external monitoring policy', () => {
+  const input = {
+    service: 'datadog',
+    scope: { kind: 'subscription', subscriptionId: '11111111-1111-4111-8111-111111111111' },
+    answer: 'pages-on-call',
+    reviewByUtc: '2027-06-01T00:00:00.000Z',
+  };
+  const stored = { ...input, confirmedByUserId: 'user-one', confirmedAtUtc: '2026-12-19T00:00:00.000Z' };
+  const mapping = { source: 'azure', key: 'Datadog', service: 'datadog', values: { monitored: 'monitored', 'not-monitored': 'not-monitored' } };
+
+  test('separates the write shape from the stored audit fields', () => {
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [input], tagMappings: [mapping] } }), true);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [stored] } }), false);
+    assert.equal(cjs.isMonitoringPolicyConfiguration({ externalMonitoring: { confirmations: [stored], tagMappings: [mapping] } }), true);
+    assert.equal(cjs.isMonitoringPolicyConfiguration({ externalMonitoring: { confirmations: [input] } }), false);
+    const response = { companyId: 'comp-one', revision: 'etag-1', configuration: { externalMonitoring: { confirmations: [stored] } } };
+    assert.equal(esm.isMonitoringPolicyResponse(response), true);
+  });
+
+  test('accepts every answer and scope, normalised', () => {
+    for (const answer of esm.MONITORING_EXTERNAL_ALERTING_ANSWERS)
+      assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [{ ...input, answer }] } }), true);
+    const scopes = [
+      { kind: 'company' },
+      { kind: 'resource-type', resourceType: 'microsoft.compute/virtualmachines' },
+      { kind: 'tag', source: 'azure', key: 'Team', value: 'payments' },
+    ];
+    for (const scope of scopes) assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [{ ...input, scope }] } }), true);
+    const invalid = [
+      { kind: 'subscription', subscriptionId: '11111111-1111-4111-8111-11111111111A' },
+      { kind: 'resource-type', resourceType: 'Microsoft.Compute/virtualMachines' },
+      { kind: 'tag', source: 'azure', key: 'Team', value: 'Payments' },
+      { kind: 'company', extra: true },
+      { kind: 'workload' },
+    ];
+    for (const scope of invalid) assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [{ ...input, scope }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [{ ...input, answer: 'maybe' }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [{ ...input, service: 'nagios' }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [{ ...input, reviewByUtc: 'next week' }] } }), false);
+  });
+
+  test('rejects duplicate selectors and mappings, and bounds the lists', () => {
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [input, { ...input, answer: 'notifies' }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [input, { ...input, service: 'dynatrace' }] } }), true);
+    const tagScope = key => ({ ...input, scope: { kind: 'tag', source: 'azure', key, value: 'payments' } });
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [tagScope('Team'), tagScope('team')] } }), false);
+    // Keys and values containing the separator never collide.
+    const colon = (key, value) => ({ ...input, scope: { kind: 'tag', source: 'azure', key, value } });
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: [colon('team:payments', 'prod'), colon('team', 'payments:prod')] } }), true);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { tagMappings: [mapping, { ...mapping, key: 'DATADOG' }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { tagMappings: [{ ...mapping, values: { Monitored: 'monitored' } }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { tagMappings: [{ ...mapping, values: { on: 'yes' } }] } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { tagMappings: [{ ...mapping, values: {} }] } }), false);
+    const oversized = Object.fromEntries(Array.from({ length: 100_000 }, (_, index) => [`v${index}`, 'not-monitored']));
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { tagMappings: [{ ...mapping, values: oversized }] } }), false);
+    const many = Array.from({ length: 201 }, (_, index) => ({
+      ...input,
+      scope: { kind: 'resource-type', resourceType: `microsoft.example/type${index}` },
+    }));
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: many } }), false);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { confirmations: many.slice(0, 200) } }), true);
+    assert.equal(esm.isMonitoringPolicyConfigurationInput({ externalMonitoring: { other: [] } }), false);
+  });
+});
+
+describe('monitoring coverage input', () => {
+  const subscriptionId = fixture.scope.providerScopeId;
+  const prefix = `/subscriptions/${subscriptionId}/resourcegroups/app`;
+  const vm = `${prefix}/providers/microsoft.compute/virtualmachines/vm-one`;
+  const rule = `${prefix}/providers/microsoft.insights/metricalerts/cpu`;
+  const coverage = {
+    target: { kind: 'resource', id: 'a'.repeat(64), label: 'vm-one' },
+    resourceType: 'microsoft.compute/virtualmachines',
+    environment: { value: 'production', source: 'approved-tag' },
+    state: 'unconfirmed-route',
+    signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({ signal, state: 'configured' })),
+  };
+  const versionOne = {
+    schemaVersion: 1,
+    artifactGeneration,
+    scope,
+    companyId,
+    rows: [{ resourceId: vm, coverage, ruleIds: [rule] }],
+    tagResources: [{ id: vm, type: 'microsoft.compute/virtualmachines', tags: { datadog: 'monitored' } }, { id: rule, tags: {} }],
+  };
+  const versionTwo = {
+    ...versionOne,
+    schemaVersion: 2,
+    rows: [{ resourceId: vm, coverage: { ...coverage, external: [{ service: 'datadog', kinds: ['monitoring-tag'], path: 'declared' }] }, ruleIds: [rule] }],
+    external: {
+      sources: [{ kind: 'monitoring-tag', coverage: { state: 'complete', observedAtUtc: window.throughExclusive, generationId: 'tags-one' } }],
+      presence: [{ service: 'grafana', kinds: ['alert-relay'] }],
+    },
+  };
+  const binding = { companyId, providerScopeId: subscriptionId, artifactGeneration };
+
+  test('reads both versions and checks the generation binding', () => {
+    assert.equal(esm.isMonitoringCoverageInput(versionOne, binding), true);
+    assert.equal(cjs.isMonitoringCoverageInput(versionTwo, binding), true);
+    assert.equal(esm.isMonitoringCoverageInput(versionOne, { ...binding, companyId: 'comp-other' }), false);
+    assert.equal(esm.isMonitoringCoverageInput(versionOne, { ...binding, artifactGeneration: { ...artifactGeneration, runId: 'other-run' } }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, schemaVersion: 3 }), false);
+  });
+
+  test('keeps version 1 free of version 2 evidence and version 2 complete', () => {
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, external: versionTwo.external }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, rows: versionTwo.rows }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, external: undefined }), false);
+    const presenceOnRow = [{ resourceId: vm, coverage: { ...coverage, external: [{ service: 'grafana', kinds: ['alert-relay'], path: 'configured' }] }, ruleIds: [] }];
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, rows: presenceOnRow }), false);
+    // A resource-level kind can show presence when its resources could not be read.
+    const resourcePresence = { ...versionTwo.external, presence: [{ service: 'dynatrace', kinds: ['partner-integration'] }] };
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, external: resourcePresence }), true);
+    const unknownKind = { ...versionTwo.external, presence: [{ service: 'dynatrace', kinds: ['dashboard'] }] };
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, external: unknownKind }), false);
+  });
+
+  test('stores only native, policy-neutral rows', () => {
+    const credited = { ...versionTwo.rows[0].coverage, creditPath: { kind: 'external', service: 'datadog' } };
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, rows: [{ resourceId: vm, coverage: credited, ruleIds: [rule] }] }), false);
+    const withRow = (input, rowCoverage) => esm.isMonitoringCoverageInput({ ...input, rows: [{ resourceId: vm, coverage: rowCoverage, ruleIds: [rule] }] });
+    assert.equal(withRow(versionOne, { ...coverage, monitoringTier: '24x7' }), false);
+    assert.equal(withRow(versionOne, { ...coverage, state: 'excluded', signals: [], exclusionReason: 'monitor-disable' }), false);
+    assert.equal(withRow(versionOne, { ...coverage, state: 'excluded', signals: [], exclusionReason: 'resource-type' }), true);
+    assert.equal(withRow(versionOne, { ...coverage, state: 'unknown', coverageReason: 'monitoring-tier-unverified' }), false);
+    assert.equal(withRow(versionOne, { ...coverage, creditPath: { kind: 'native' } }), false);
+    assert.equal(withRow(versionTwo, { ...coverage, creditPath: { kind: 'native' } }), true);
+  });
+
+  test('binds rows, rules and tags to the subscription', () => {
+    const foreign = vm.replace(subscriptionId, '22222222-2222-4222-8222-222222222222');
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, rows: [{ ...versionOne.rows[0], resourceId: foreign }] }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, rows: [{ ...versionOne.rows[0], resourceId: vm.toUpperCase() }] }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, rows: [{ ...versionOne.rows[0], ruleIds: [vm] }] }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, tagResources: versionOne.tagResources.slice(0, 1) }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, rows: [versionOne.rows[0], versionOne.rows[0]] }), false);
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, tagResources: [...versionOne.tagResources, { id: `${prefix}/../x` }] }), false);
+    const spotto = { ...versionOne.tagResources[0], spottoTags: { Team: { v: 'payments', a: 0 } } };
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, tagResources: [spotto, versionOne.tagResources[1]] }), true);
+    const extraKey = { ...spotto, spottoTags: { Team: { v: 'payments', a: 0, extra: true } } };
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, tagResources: [extraKey, versionOne.tagResources[1]] }), false);
+    // eslint-disable-next-line no-sparse-arrays
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionOne, rows: [versionOne.rows[0], , ] }), false);
+  });
+
+  test('rejects oversized private lists before reading them', () => {
+    const sources = Array.from({ length: 100_000 }, () => ({ kind: 'monitoring-tag', coverage: { state: 'unavailable' } }));
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, external: { ...versionTwo.external, sources } }), false);
+    const kinds = Array.from({ length: 100_000 }, () => ({}));
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, external: { sources: [], presence: [{ service: 'datadog', kinds }] } }), false);
+  });
+
+  test('keeps every detected service on a private row', () => {
+    const five = ['datadog', 'dynatrace', 'new-relic', 'elastic', 'splunk'].map(service => ({ service, kinds: ['agent-extension'], path: 'configured' }));
+    assert.equal(esm.isMonitoringCoverageInput({ ...versionTwo, rows: [{ resourceId: vm, coverage: { ...coverage, external: five }, ruleIds: [rule] }] }), true);
+  });
+
+  test('keeps the first version limits and adds Prometheus rule groups in version 2', () => {
+    const ruleIds = Array.from({ length: 1001 }, (_, index) => `${prefix}/providers/microsoft.insights/metricalerts/rule-${index}`);
+    const many = {
+      ...versionOne,
+      rows: [{ ...versionOne.rows[0], ruleIds }],
+      tagResources: [versionOne.tagResources[0], ...ruleIds.map(id => ({ id, tags: {} }))],
+    };
+    assert.equal(esm.isMonitoringCoverageInput(many), true);
+    const prom = `${prefix}/providers/microsoft.alertsmanagement/prometheusrulegroups/aks-alerts`;
+    const withProm = input => ({ ...input, rows: [{ ...input.rows[0], ruleIds: [prom] }], tagResources: [input.tagResources[0], { id: prom, tags: {} }] });
+    assert.equal(esm.isMonitoringCoverageInput(withProm(versionTwo)), true);
+    assert.equal(esm.isMonitoringCoverageInput(withProm(versionOne)), false);
+  });
+});
+
+describe('managed Prometheus rule groups and coverage evaluation', () => {
+  const at = window.throughExclusive;
+  const promSource = { source: 'prometheus-rule-groups', coverage: { state: 'complete', observedAtUtc: at, generationId: 'prom-one' } };
+  const cluster = { kind: 'resource', id: 'aks-one', label: 'aks-one' };
+  const group = {
+    id: 'prom-group-one',
+    name: 'KubernetesRecommendedAlerts',
+    family: 'prometheus-rule-groups',
+    state: 'enabled',
+    detail: 'definition',
+    signal: { kind: 'prometheus', alertRuleCount: 12, recordingRuleCount: 0, clusterScoped: true, intervalSeconds: 60 },
+    scope: { kind: 'resources', targets: [cluster], omittedTargetCount: 0 },
+    actionGroupIds: [],
+    matchedConditionIds: [],
+    evidence: [{ source: 'prometheus-rule-groups', evidenceId: 'prom-group-one-definition' }],
+  };
+  // The example findings reference rules outside this list, so the list reports them as omitted.
+  const partialRules = (...items) => ({ totalCount: items.length + 1, omittedCount: 1, rows: items });
+  const withRules = (...items) =>
+    cjs.isMonitoringReportEvidence(withReport({ sources: [...fixture.report.sources, promSource], rules: partialRules(...items) }));
+
+  test('collects rule groups as a rule family without their expressions', () => {
+    assert.equal(withRules(group), true);
+    assert.equal(cjs.isMonitoringReportEvidence(withReport({ rules: partialRules(group) })), false);
+    assert.equal(withRules({ ...group, signal: { ...group.signal, expression: 'up == 0' } }), false);
+    assert.equal(withRules({ ...group, signal: { kind: 'smart-detector', detector: 'failure-anomalies' } }), false);
+    assert.equal(withRules({ ...group, family: 'metric-rules' }), false);
+    assert.equal(withRules({ ...group, signal: { ...group.signal, alertRuleCount: -1 } }), false);
+    assert.equal(withRules({ ...group, signal: { ...group.signal, clusterScoped: 'yes' } }), false);
+  });
+
+  test('rule groups query only an Azure Monitor workspace', () => {
+    const ruleNode = { id: 'node-prom', kind: 'alert-rule', label: 'Kubernetes alerts', ruleId: 'prom-group-one' };
+    const workspace = { id: 'workspace-prom', kind: 'workspace', label: 'Azure Monitor workspace', resourceType: 'microsoft.monitor/accounts' };
+    const component = { id: 'component-one', kind: 'telemetry-component', label: 'Checkout insights' };
+    const query = { id: 'edge-query', kind: 'queries', from: 'node-prom', to: 'workspace-prom', evidence: 'configured', source: 'prometheus-rule-groups' };
+    const mapped = (nodes, edge) =>
+      cjs.isMonitoringReportEvidence(
+        withReport({
+          sources: [...fixture.report.sources, promSource],
+          rules: partialRules(group),
+          topology: { nodes: rows(...nodes), edges: rows(edge) },
+        })
+      );
+    assert.equal(mapped([ruleNode, workspace], query), true);
+    assert.equal(mapped([ruleNode, component], { ...query, to: 'component-one' }), false);
+    // Without a resource type the workspace could be Log Analytics.
+    assert.equal(mapped([ruleNode, { ...workspace, resourceType: undefined }], query), false);
+    assert.equal(mapped([ruleNode, { ...workspace, resourceType: 'microsoft.operationalinsights/workspaces' }], query), false);
+    // A query edge matches its rule's family.
+    assert.equal(mapped([ruleNode, workspace], { ...query, source: 'log-search-rules' }), false);
+    // An unidentified rule node can make a Prometheus query while the rule list may hold a rule group.
+    const anonymous = { id: 'node-anon', kind: 'alert-rule', label: 'Unidentified rule' };
+    const anonQuery = { ...query, from: 'node-anon' };
+    const withRuleList = list =>
+      cjs.isMonitoringReportEvidence(
+        withReport({ sources: [...fixture.report.sources, promSource], rules: list, topology: { nodes: rows(anonymous, workspace), edges: rows(anonQuery) } })
+      );
+    assert.equal(withRuleList(partialRules(group)), true);
+    // Existing log query edges keep their meaning, whatever the linked rule's family.
+    const metricRule = { id: 'node-metric', kind: 'alert-rule', label: 'Checkout response time', ruleId: 'prom-metric' };
+    const metric = { ...group, id: 'prom-metric', family: 'metric-rules', signal: undefined, evidence: [{ source: 'metric-rules', evidenceId: 'prom-metric-definition' }] };
+    const logWorkspace = { id: 'workspace-logs', kind: 'workspace', label: 'Logs' };
+    const logQuery = { ...query, from: 'node-metric', to: 'workspace-logs', source: 'log-search-rules' };
+    // The example does not collect log search rules, so this case marks them collected.
+    const logSources = fixture.report.sources.map(source =>
+      source.source === 'log-search-rules' ? { source: source.source, coverage: { state: 'complete', observedAtUtc: window.throughExclusive, generationId: 'logs-one' } } : source
+    );
+    assert.equal(
+      cjs.isMonitoringReportEvidence(
+        withReport({ sources: [...logSources, promSource], rules: partialRules(group, metric), topology: { nodes: rows(metricRule, logWorkspace), edges: rows(logQuery) } })
+      ),
+      true
+    );
+  });
+
+  test('records which policy produced the coverage', () => {
+    const counts = { confirmedRoute: 0, unconfirmedRoute: 0, noAlert: 0, unknown: 0, excluded: 0 };
+    const base = {
+      version: 'azure-resource-coverage-v1',
+      counts,
+      byEnvironment: [],
+      resources: rows(),
+      signals: esm.MONITORING_REPORT_GOLDEN_SIGNALS.map(signal => ({ signal, configured: 0, missing: 0, unknown: 0, notApplicable: 0 })),
+    };
+    const evaluated = (evaluation, extra = {}) =>
+      esm.isMonitoringReportResponse(publicProjection({ ...fixture.report, resourceCoverage: { ...base, ...extra, evaluation } }));
+    assert.equal(evaluated({ basis: 'scan', evaluatedAtUtc: at }), true);
+    // Only a reader records the evaluation, so stored evidence never carries it.
+    assert.equal(esm.isMonitoringReportEvidence(withReport({ resourceCoverage: { ...base, evaluation: { basis: 'scan', evaluatedAtUtc: at } } })), false);
+    // It cannot predate the generation it evaluates.
+    assert.equal(evaluated({ basis: 'current-policy', evaluatedAtUtc: '2000-01-01T00:00:00.000Z' }, { policyRevision: 'etag-1' }), false);
+    assert.equal(evaluated({ basis: 'current-policy', evaluatedAtUtc: at }, { policyRevision: 'etag-1' }), true);
+    assert.equal(evaluated({ basis: 'current-policy', evaluatedAtUtc: at }), false);
+    assert.equal(evaluated({ basis: 'live', evaluatedAtUtc: at }), false);
+    assert.equal(evaluated({ basis: 'scan', evaluatedAtUtc: 'today' }), false);
+  });
+});

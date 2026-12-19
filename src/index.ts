@@ -81,6 +81,7 @@ export * from './reporting/monitoring/detailContracts';
 export * from './reporting/monitoring/validation';
 export * from './reporting/monitoring/posture';
 export * from './reporting/monitoring/policy';
+export * from './reporting/monitoring/coverageInput';
 export * from './reporting/monitoring/approvedWindows';
 export * from './reporting/monitoring/loggingDesign';
 export * from './reporting/monitoring/loggingDesignValidation';

@@ -3,7 +3,7 @@
 Type: repo
 Status: living
 Owner: Product and Platform
-Last updated: 2026-12-12
+Last updated: 2026-12-19
 Core feature: [Monitoring and alerting report](../../../../core/specs/reporting/products/monitoring-and-alerting-report/monitoring-and-alerting-report.md)
 
 The package defines version-one monitoring report evidence and the matching
@@ -405,6 +405,112 @@ let readers accept previous scans while Cloud Engine adopts the new fields.
   verify, bound to the observing run. `MonitoringActionGroupsResponse` lists
   live action groups for the destination picker.
 
+## External monitoring and unknown causes
+
+These optional sections let the report show monitoring services outside the
+cloud provider, such as Datadog, and explain each unknown resource. They are
+reprojected with `resourceCoverage` when current policy is applied.
+
+- **Evidence kinds.** `MONITORING_REPORT_EXTERNAL_SERVICES` names the
+  services.
+  - `MONITORING_REPORT_EXTERNAL_RESOURCE_EVIDENCE_KINDS` lists evidence that
+    marks a resource, strongest first: partner integration, agent extension,
+    site extension, diagnostic destination, log forwarder and monitoring tag.
+    The order breaks ties.
+  - `MONITORING_REPORT_EXTERNAL_PRESENCE_EVIDENCE_KINDS` lists evidence that
+    shows only possible presence: integration identity, activity caller,
+    platform infrastructure and alert relay. It never appears on a row or a
+    map edge.
+- **Rows.** A coverage row can carry:
+  - `external`: per service, at most 4. The path is `declared` for a tag
+    alone, `observed` only with a partner list, and `configured` otherwise.
+  - `externalExclusions`: services tagged not monitored. An exclusion removes
+    only that service's tag evidence.
+  - `creditPath`: native, or the external service that earned a covered
+    row's credit.
+  - `primaryCause`: on an unknown row. It is eligibility, configuration, a
+    rule or an external service.
+  - `uncertaintyRuleIds`, which are the secondary causes, and
+    `platformHealthRuleIds`.
+
+  The `external-monitoring-unverified` reason appears exactly when the
+  primary cause is an external service with evidence on the row.
+- **Totals.** `resourceCoverage.unknownCauses` (at most 50 causes) and
+  `omittedResourceCount` add up to the unknown count.
+  `resourceCoverage.external` holds:
+  - per-service evidence counts, failed installations, unconfirmed and
+    credited totals;
+  - the owner-exclusion count;
+  - one collection status per evidence kind, reusing the observed and
+    unobserved coverage shapes;
+  - native and external credit, which add up to the covered resources.
+
+  A service with only possible presence earns and explains nothing.
+  `external` requires the scope source `external-monitoring`.
+- **Map.** An `external-service` node is local to the report scope. There is
+  at most one per service, and it cannot appear in `externalTopologyScopes`.
+  A `sends-telemetry` edge reaches it only with source
+  `external-monitoring`. That source creates no other edge.
+- **Private coverage input.** `MonitoringCoverageInput`
+  (`monitoring-coverage-input.json`) is the policy-neutral input that the
+  API and report worker reproject. `isMonitoringCoverageInput`:
+  - accepts version 1 and version 2, where version 2 requires `external`;
+  - checks the generation binding, subscription-scoped lowercase IDs, rule
+    and tag references and the existing limits;
+  - rejects policy fields and external credit in stored rows.
+
+  The reader still checks target hashes and the row count against the
+  report.
+
+- **Managed Prometheus.** `prometheus-rule-groups` is an optional Azure rule
+  family and configuration source, listed in
+  `MONITORING_REPORT_OPTIONAL_RULE_FAMILIES`. `MONITORING_REPORT_RULE_FAMILIES`
+  stays the required set, because consumers use it to decide whether rule
+  evidence is complete. A rule group's `prometheus` signal carries counts of
+  alerting and recording rules, whether it narrows its workspace to one
+  cluster, and its interval, never its expressions. Groups can watch their
+  targets and query only an Azure Monitor workspace on the map.
+- **Coverage evaluation.** `resourceCoverage.evaluation` records whether the
+  served coverage re-applied the current policy (`current-policy`, which
+  requires `policyRevision`) or is the scan-time result (`scan`), and when.
+  Only a served response carries it, never stored evidence, and it cannot
+  predate the generation. The Portal, exports and scheduled reports therefore
+  state the same basis.
+- **Reconciliation with visible rows.** Visible rows give lower bounds for
+  cause, credit, exclusion and evidence totals. When no row is omitted, the
+  totals must match the rows exactly. A row lists at most four services, so a
+  full list may omit some. Evidence totals are then lower bounds, capped by the
+  full rows that do not list the service. Reported unknowns fit within the
+  visible unknown rows plus the omitted rows. Unlisted
+  services and other unlisted causes share the omitted cause count. A rule
+  that could still reach a resource outranks an external cause, the primary
+  rule is never repeated among the secondary rules, and tier uncertainty is an
+  eligibility cause. A not-monitored tag needs no detected service.
+- **Map agreement.** An edge to an external service needs the published
+  summary to show resource-level evidence, and an `observed` edge needs
+  partner-list evidence there. Every visible resource it leaves, including
+  group members, needs that service's evidence unless its service list is
+  full. The distinct resources a service's edges and rows claim never exceed
+  its summary counts: partner lists for `observed`, and any kind other than a
+  tag for `configured`. A declared tag draws an `inferred` edge, and configured evidence never
+  draws an `observed` one. Inferred edges and omitted group members count
+  towards the same limits; omitted members raise only the lower bound, since
+  they may be visible rows. A service's unconfirmed and credited resources
+  never exceed its resource-level evidence. Prometheus rule groups query only a workspace
+  typed `microsoft.monitor/accounts`, and only rule groups make Prometheus
+  queries. Other query edges keep their existing rules.
+- **Row lists.** A published row lists at most four services with evidence.
+  A private coverage-input row keeps every detected service, because policy
+  can credit any of them, and the cap applies after projection. Owner
+  exclusions can name every supported service. A row carries at most 100
+  secondary and 100 platform-health rule IDs; producers keep the rules that
+  reach the most resources. Empty optional lists are accepted and mean no
+  entries.
+- **Presence.** A service can be possibly present on a resource-level kind
+  whose resources could not be read, such as a denied partner list. A summary
+  is `resource` only when some resource-level kind counts at least one
+  resource.
+
 ## Monitoring policy
 
 `MonitoringPolicyConfiguration` is the company's revisioned Monitoring Policy:
@@ -430,6 +536,19 @@ changes only when the logging design answers change.
   convention, minimum production retention and spend materiality thresholds
   in minor currency units. `isMonitoringLoggingDesignPolicy` validates it on
   its own.
+- **External monitoring.** `externalMonitoring` has two parts.
+  - **Confirmations.** Each holds at most 200 answers
+    (`MONITORING_EXTERNAL_ALERTING_ANSWERS`: pages on-call, notifies,
+    telemetry only, not sure), per service and scope.
+    - **Scopes:** company, lowercase subscription GUID, lowercase resource
+      type, or tag with a trimmed lowercase value.
+    - **Audit fields:** the input shape rejects `confirmedByUserId` and
+      `confirmedAtUtc`, and the stored shape requires them.
+    - **Duplicates:** a duplicate service and scope is rejected, with tag
+      keys compared case-insensitively.
+  - **Tag mappings.** At most 20, each with at most 20 lowercase values.
+    They replace the built-in vocabulary for their key. Answers and mappings
+    apply when coverage is read and do not change `scanPolicyRevision`.
 
 ## Logging design sections
 
@@ -541,3 +660,15 @@ condition references, inventory-only limits, query-text rejection, edge
 direction and evidence, denied sources, unresolved rules and the live
 response fallback. It also checks receiver counts and redaction, independent
 observation windows, aggregate-only telemetry, and processing rule references.
+The external monitoring checks cover:
+- cause and credit reconciliation, including capped cause lists;
+- the reason and cause pairing, evidence paths and owner exclusions;
+- presence-only services;
+- the scope-local map node and its edge source;
+- the policy input and stored shapes, scopes, normalisation, duplicates and
+  limits;
+- both coverage input versions, their bindings, and stored rows that stay
+  policy-neutral;
+- Prometheus rule groups, which have no expressions and need a matching
+  family and source;
+- the coverage evaluation basis.

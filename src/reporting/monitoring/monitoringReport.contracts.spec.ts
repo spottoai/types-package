@@ -23,6 +23,11 @@ import {
   type MonitoringReportStoredEvidenceBinding,
   type MonitoringReportResponse,
   type MonitoringReportRouting,
+  type MonitoringReportResourceExternalEvidence,
+  type MonitoringReportCreditPath,
+  type MonitoringReportUnknownCause,
+  type MonitoringExternalConfirmationInput,
+  type MonitoringCoverageInput,
 } from '../../index';
 
 declare const received: unknown;
@@ -165,3 +170,36 @@ const unobservedDetail: MonitoringReportDetailIndex['activity'] = { coverage: { 
 
 void unknownCaller;
 void unobservedDetail;
+
+// External monitoring: presence-only evidence never marks a resource, and stored input never carries external credit.
+const externalEvidence: MonitoringReportResourceExternalEvidence = {
+  service: 'datadog',
+  kinds: ['agent-extension', 'monitoring-tag'],
+  path: 'configured',
+};
+// @ts-expect-error An alert relay shows possible presence only.
+const relayOnRow: MonitoringReportResourceExternalEvidence = { service: 'grafana', kinds: ['alert-relay'], path: 'configured' };
+// @ts-expect-error An external credit path names the service that earned it.
+const anonymousCredit: MonitoringReportCreditPath = { kind: 'external' };
+// @ts-expect-error A rule cause names its rule.
+const ruleCause: MonitoringReportUnknownCause = { kind: 'rule' };
+const answer: MonitoringExternalConfirmationInput = { service: 'datadog', scope: { kind: 'company' }, answer: 'notifies' };
+// @ts-expect-error Version 2 input always carries its external evidence.
+const versionTwo: MonitoringCoverageInput = {
+  schemaVersion: 2,
+  artifactGeneration: { runId: 'run-one', generatedAt: '2026-12-19T00:00:00.000Z' },
+  scope: { providerName: ProviderName.Azure, providerScopeId: '11111111-1111-4111-8111-111111111111' },
+  companyId: 'comp-example',
+  rows: [],
+  tagResources: [],
+};
+void externalEvidence;
+void relayOnRow;
+void anonymousCredit;
+void ruleCause;
+void answer;
+void versionTwo;
+
+// @ts-expect-error A Prometheus rule group summary carries counts, never its expressions.
+const promExpression: MonitoringReportRuleSignal = { kind: 'prometheus', alertRuleCount: 1, clusterScoped: false, expression: 'up == 0' };
+void promExpression;
