@@ -158,6 +158,17 @@ export type MonitoringReportSourceCollection =
       skippedAtCap: number;
       skippedAtDeadline: number;
       timedOut: number;
+      /**
+       * Eligible resources by their current diagnostic settings read: settings that send log categories, none that
+       * do, and no read within the engine's maximum age. Present together and add up to `eligibleResourceCount`.
+       */
+      sendsLogsCount?: number;
+      noLogsCount?: number;
+      notReadCount?: number;
+      /** Current reads kept from earlier scans. */
+      carriedForwardCount?: number;
+      /** The oldest current read the counts use. */
+      oldestReadAtUtc?: string;
     }
   | { kind: 'heartbeat-workspaces'; skippedAtCap: number; skippedAtDeadline: number; timedOut: number };
 

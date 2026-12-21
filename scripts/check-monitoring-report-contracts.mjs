@@ -1343,6 +1343,26 @@ for (const [format, api] of Object.entries({ esm, cjs })) {
     nodes: rows(...detailedNodes.map(node => (node.kind === kind ? { ...node, ...patch } : node))),
   });
 
+  test(`${format} accepts diagnostic settings read counts only as a whole, consistent group`, () => {
+    const base = { kind: 'diagnostic-settings', inventoryResourceCount: 1680, eligibleResourceCount: 1226, skippedAtCap: 0, skippedAtDeadline: 12, timedOut: 1 };
+    const counts = { sendsLogsCount: 400, noLogsCount: 700, notReadCount: 126, carriedForwardCount: 600, oldestReadAtUtc: at };
+    const withCollection = collection => ({
+      sources: mapSources.map(source => (source.source === 'diagnostic-settings' ? { ...source, collection } : source)),
+    });
+    assert.equal(accepts(withCollection(base)), true, 'reports without the counts stay valid');
+    assert.equal(accepts(withCollection({ ...base, ...counts })), true);
+    const none = { sendsLogsCount: 0, noLogsCount: 0, notReadCount: 1226, carriedForwardCount: 0 };
+    assert.equal(accepts(withCollection({ ...base, ...none })), true, 'no read has no read time');
+    assert.equal(accepts(withCollection({ ...base, ...none, oldestReadAtUtc: at })), false, 'a read time needs a read');
+    assert.equal(accepts(withCollection({ ...base, ...counts, oldestReadAtUtc: undefined })), false, 'reads need their oldest time');
+    assert.equal(accepts(withCollection({ ...base, ...counts, notReadCount: 125 })), false, 'counts partition the eligible resources');
+    assert.equal(accepts(withCollection({ ...base, ...counts, carriedForwardCount: 1101 })), false, 'carried reads are reads');
+    assert.equal(accepts(withCollection({ ...base, ...counts, carriedForwardCount: undefined })), false, 'the group is whole');
+    assert.equal(accepts(withCollection({ ...base, ...counts, sendsLogsCount: 400.5, noLogsCount: 699.5 })), false);
+    assert.equal(accepts(withCollection({ ...base, oldestReadAtUtc: at })), false, 'a read time needs the counts');
+    assert.equal(accepts(withCollection({ ...base, ...counts, oldestReadAtUtc: 'yesterday' })), false);
+  });
+
   test(`${format} checks full rule and activity counts independently from bounded detail`, () => {
     const ruleInventory = [
       {

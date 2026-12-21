@@ -200,14 +200,31 @@ function isSourceCoverage(value: unknown): value is MonitoringReportSourceCovera
   if (collection !== undefined) {
     const readCounts = ['kind', 'skippedAtCap', 'skippedAtDeadline', 'timedOut'];
     if (value.source === 'diagnostic-settings') {
+      const readStates = ['sendsLogsCount', 'noLogsCount', 'notReadCount', 'carriedForwardCount'];
       if (
-        !hasShape(collection, [...readCounts, 'inventoryResourceCount', 'eligibleResourceCount']) ||
+        !hasShape(collection, [...readCounts, 'inventoryResourceCount', 'eligibleResourceCount'], [...readStates, 'oldestReadAtUtc']) ||
         collection.kind !== 'diagnostic-settings' ||
         !isCount(collection.inventoryResourceCount) ||
         !isCount(collection.eligibleResourceCount) ||
         collection.eligibleResourceCount > collection.inventoryResourceCount
       )
         return false;
+      const present = readStates.filter((key) => collection[key] !== undefined);
+      if (present.length) {
+        const { sendsLogsCount, noLogsCount, notReadCount, carriedForwardCount, oldestReadAtUtc } = collection;
+        if (
+          present.length !== readStates.length ||
+          !isCount(sendsLogsCount) ||
+          !isCount(noLogsCount) ||
+          !isCount(notReadCount) ||
+          !isCount(carriedForwardCount) ||
+          sendsLogsCount + noLogsCount + notReadCount !== collection.eligibleResourceCount ||
+          carriedForwardCount > sendsLogsCount + noLogsCount ||
+          !isOptional(oldestReadAtUtc, isIsoUtcTimestamp) ||
+          (oldestReadAtUtc === undefined) !== (sendsLogsCount + noLogsCount === 0)
+        )
+          return false;
+      } else if (collection.oldestReadAtUtc !== undefined) return false;
     } else if (value.source !== 'telemetry' || !hasShape(collection, readCounts) || collection.kind !== 'heartbeat-workspaces') {
       return false;
     }
