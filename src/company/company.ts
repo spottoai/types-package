@@ -53,6 +53,8 @@ export interface Company {
   domains?: string;
   requiresApproval?: boolean;
   defaultRole?: number;
+  /** Security contact emails. Returned only to callers with `company_user_registration` view. */
+  securityContacts?: string[];
   objectives?: SurveyResponse[];
   notifications?: NotificationSubscription[];
   integrations?: CompanyIntegrations;

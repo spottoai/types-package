@@ -13,3 +13,5 @@ export * from './estateOntology';
 export * from './availabilityModels';
 export * from './availabilityModelsValidation';
 export * from './spaces';
+export * from './companyDomains';
+export * from './securityContacts';
