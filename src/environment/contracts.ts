@@ -588,9 +588,18 @@ export type EnvironmentDocumentDescriptorV1 =
       approximateTokenCount: number;
     };
 
+/** Stage of a subscription environment generation. Absent on pointers written before stages existed. */
+export type EnvironmentGenerationStage = 'core' | 'complete';
+
 export interface EnvironmentCompiledGenerationPointerV1 {
   /** Individually hashed supplemental files; excluded from core fileCount/treeDigestSha256. */
   optionalDocuments?: EnvironmentCapabilityDocumentV1[];
+  /**
+   * `core` is published straight after the view set; `complete` is published for the
+   * same view set after post-core sources and feature ratings, and may replace `core`.
+   * Readers treat an absent stage exactly as before.
+   */
+  generationStage?: EnvironmentGenerationStage;
   schemaVersion: 1;
   status: 'completed';
   environmentRunId: string;

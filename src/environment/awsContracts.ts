@@ -132,7 +132,7 @@ export interface EnvironmentAwsAccountProjectionV1 extends AwsContent<Omit<Envir
   sourceCoverage: EnvironmentAwsAccountSourceCoverageV1;
 }
 
-export interface EnvironmentAwsAccountCompiledGenerationPointerV1 extends Omit<EnvironmentCompiledGenerationPointerV1, 'scope' | 'sourceBinding'> {
+export interface EnvironmentAwsAccountCompiledGenerationPointerV1 extends Omit<EnvironmentCompiledGenerationPointerV1, 'scope' | 'sourceBinding' | 'generationStage'> {
   scope: EnvironmentAwsAccountScopeV1;
   sourceBinding: EnvironmentAwsAccountSourceBindingV1;
 }

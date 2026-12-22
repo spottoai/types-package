@@ -442,6 +442,7 @@ for (const [build, api] of builds) {
   assert.equal(api.environmentCapabilityScopesEqualV1(scope, { ...scope }), true);
   assert.equal(api.environmentCapabilityScopesEqualV1(scope, foreignScope), false);
   assert.equal(api.environmentCapabilityScopesEqualV1(scope, { ...scope, companyId: 'other-company' }), false);
+  assert.equal(isPointer({ ...pointer, generationStage: 'complete' }), false, `${build}: AWS pointers carry no generation stage`);
   const optionalPointer = { ...pointer, optionalDocuments: [optionalDocument] };
   assert.equal(isPointer(optionalPointer), true, `${build}: optional documents preserve core tree`);
   assert.deepEqual(api.getEnvironmentOptionalDocumentDescriptorsV1(optionalPointer), [optionalDocument]);

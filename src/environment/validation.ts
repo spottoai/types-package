@@ -280,8 +280,9 @@ export const isEnvironmentCompiledGenerationPointerV1 = (value: unknown): value 
     !hasExactKeys(
       value,
       ['schemaVersion', 'status', 'environmentRunId', 'scope', 'sourceBinding', 'treeDigestSha256', 'fileCount', 'generatedAt'],
-      ['optionalDocuments']
+      ['optionalDocuments', 'generationStage']
     ) ||
+    (value.generationStage !== undefined && value.generationStage !== 'core' && value.generationStage !== 'complete') ||
     value.schemaVersion !== 1 ||
     value.status !== 'completed' ||
     !isEnvironmentRunIdV1(value.environmentRunId) ||

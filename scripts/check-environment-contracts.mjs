@@ -622,6 +622,12 @@ assert.equal(isEnvironmentCompiledGenerationPointerV1({ ...pointer, generatedAt:
 assert.equal(isEnvironmentCompiledGenerationPointerV1({ ...pointer, environmentRunId: sourceBinding.publicationId }), false);
 assert.equal(isEnvironmentCompiledGenerationPointerV1({ ...pointer, scope: { ...scope, companyId: 'company-2' } }), false);
 assert.equal(isEnvironmentCompiledGenerationPointerV1({ ...pointer, storagePath: 'environment/runs/run-1' }), false);
+for (const generationStage of ['core', 'complete']) {
+  assert.equal(isEnvironmentCompiledGenerationPointerV1({ ...pointer, generationStage }), true, `accepts ${generationStage} stage`);
+}
+for (const generationStage of ['final', '', null, 1]) {
+  assert.equal(isEnvironmentCompiledGenerationPointerV1({ ...pointer, generationStage }), false, 'rejects an unknown stage');
+}
 
 const tenantScope = { kind: 'azure-tenant', tenantId: 'tenant-1' };
 const tenantSourceBinding = {

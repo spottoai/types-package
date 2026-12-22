@@ -51,6 +51,12 @@ if (!root.isMicrosoft365OptimizationConfigurationInput(optimizationInput) || !ro
     !Number.isSafeInteger(root.MICROSOFT365_OPTIMIZATION_MANAGEMENT_LIMITS.historyBytes))
   throw new Error('Packed Microsoft 365 management/read boundaries failed.');
 `;
+const packedFeatureRatingsProbe = `
+if (root.FEATURE_RATING_AREA_IDS.length !== 12 || root.FEATURE_RATING_RULE_BINDINGS['recommendations.high-priority'] !== 'read-time' ||
+    !['isFeatureRatingRuleInput','isFeatureRatingRuleResult','isFeatureRatingDocument','isFeatureRatingHistoryMonth','isFeatureRatingsCompanyGridResponse'].every(name => typeof root[name] === 'function') ||
+    root.isFeatureRatingDocument({}) || !root.isFeatureRatingScoreInBand(80, 'good'))
+  throw new Error('Packed feature ratings contracts failed.');
+`;
 const packedApplicationDirectoryProbe = `
 const applications = ${JSON.stringify(applicationDirectoryFixture)};
 if (root.MICROSOFT365_APPLICATIONS_SCHEMA_VERSION !== 'microsoft-365-applications/v1' ||
@@ -519,6 +525,18 @@ try {
   await copyFile(join(packageRoot, 'scripts/check-aws-environment-contracts.mjs'), join(consumerRoot, 'aws-environment.check.mjs'));
   await copyFile(join(packageRoot, 'scripts/check-environment-provider-contracts.mjs'), join(consumerRoot, 'environment-provider.check.mjs'));
   await copyFile(portfolioFixturePath, join(consumerRoot, 'portfolio.consumer.ts'));
+  await writeFile(
+    join(consumerRoot, 'feature-ratings.consumer.ts'),
+    [
+      "import { isFeatureRatingDocument, type EnvironmentCompiledGenerationPointerV1, type FeatureRatingActionTarget, type FeatureRatingsCompanyGridResponse } from '@spottoai/types-package';",
+      "const target: FeatureRatingActionTarget = { page: 'commitments', subscriptionId: 's', label: 'Renewals', query: { commitmentsView: 'renewals' } };",
+      "// @ts-expect-error pages without supported route parameters take no query",
+      "const invalid: FeatureRatingActionTarget = { page: 'cost-tree', subscriptionId: 's', label: 'Cost', query: { period: '7d' } };",
+      "const stage: EnvironmentCompiledGenerationPointerV1['generationStage'] = 'complete';",
+      "const grid: Pick<FeatureRatingsCompanyGridResponse, 'shownCount' | 'totalCount'> = { shownCount: 0, totalCount: 0 };",
+      'export const featureRatingsConsumer = [target, invalid, stage, grid, isFeatureRatingDocument];',
+    ].join('\n')
+  );
   await copyFile(governanceFixturePath, join(consumerRoot, 'cloud-governance.consumer.ts'));
   await copyFile(resourceStrategySchedulerFixturePath, join(consumerRoot, 'resource-strategy-scheduler.consumer.ts'));
   await copyFile(reportingJobsFixturePath, join(consumerRoot, 'reporting-jobs.consumer.ts'));
@@ -608,6 +626,7 @@ try {
       'azure-sp-setup-cloud-engine.consumer.ts',
       'azure-sp-setup-ui.consumer.ts',
       'commitments-planning.consumer.ts',
+      'feature-ratings.consumer.ts',
       'currency-conversion.consumer.ts',
       'currency-conversion.consumer.cts',
       'artifact-evidence.consumer.ts',
@@ -693,6 +712,7 @@ try {
     const imports = mode === 'esm' ? "import * as root from '@spottoai/types-package';" : "const root = require('@spottoai/types-package');";
     run(process.execPath, [...(mode === 'esm' ? ['--input-type=module'] : []), '-e', imports + packedApplicationDirectoryProbe], consumerRoot);
     run(process.execPath, [...(mode === 'esm' ? ['--input-type=module'] : []), '-e', imports + packedOptimizationProbe], consumerRoot);
+    run(process.execPath, [...(mode === 'esm' ? ['--input-type=module'] : []), '-e', imports + packedFeatureRatingsProbe], consumerRoot);
   }
   run(
     process.execPath,
