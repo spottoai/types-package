@@ -15,6 +15,7 @@ import {
   FEATURE_RATING_AREA_IDS,
   FEATURE_RATING_BAND_RANGES,
   FEATURE_RATING_BANDS,
+  FEATURE_RATING_CATEGORIZED_RULE_IDS,
   FEATURE_RATING_COVERAGE_STATES,
   FEATURE_RATING_EVIDENCE_BINDINGS,
   FEATURE_RATING_LIMITS,
@@ -28,6 +29,8 @@ import {
   FEATURE_RATING_TARGET_PAGES,
   type FeatureRatingAuthorityOrder,
   type FeatureRatingBand,
+  type FeatureRatingCategoryCounts,
+  type FeatureRatingCategoryCountSet,
   type FeatureRatingDependencyScopes,
   type FeatureRatingDocument,
   type FeatureRatingEvidenceReceipt,
@@ -51,6 +54,7 @@ const AREA_IDS = new Set<string>(FEATURE_RATING_AREA_IDS);
 const SECTIONS = new Set<string>(FEATURE_RATING_SECTIONS);
 const TARGET_PAGES = new Set<string>(FEATURE_RATING_TARGET_PAGES);
 const PROVENANCE_RULES = new Set<string>(FEATURE_RATING_PROVENANCE_RULE_IDS);
+const CATEGORIZED_RULES = new Set<string>(FEATURE_RATING_CATEGORIZED_RULE_IDS);
 /** Coverage states that end evaluation as not rated with the same reason. */
 const TERMINAL_COVERAGE = new Set<string>(['unavailable', 'failed', 'not-collected', 'unsupported']);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
@@ -191,6 +195,46 @@ export const isFeatureRatingMetricFacts = (value: unknown): value is FeatureRati
   }
 };
 
+/** True for rules whose stored result is recomputed per reader from per-category counts. */
+export const isFeatureRatingCategorizedRule = (ruleId: FeatureRatingRuleId): boolean => CATEGORIZED_RULES.has(ruleId);
+
+const isCategoryCount = (value: unknown): boolean =>
+  isRecord(value) &&
+  hasExactKeys(value, ['category', 'highPriority', 'highScoring', 'unscored']) &&
+  isCategory(value.category) &&
+  isNonNegativeInteger(value.highPriority) &&
+  isNonNegativeInteger(value.highScoring) &&
+  isNonNegativeInteger(value.unscored) &&
+  value.highScoring <= value.highPriority &&
+  value.highPriority + value.unscored > 0;
+
+/** One shared population, one entry per category, and every listed category has something counted. */
+export const isFeatureRatingCategoryCountSet = (value: unknown): value is FeatureRatingCategoryCountSet =>
+  hasSafeShape(value) &&
+  isRecord(value) &&
+  hasExactKeys(value, ['evaluated', 'categories']) &&
+  isNonNegativeInteger(value.evaluated) &&
+  Array.isArray(value.categories) &&
+  value.categories.length <= FEATURE_RATING_LIMITS.categoriesPerRule &&
+  value.categories.every(isCategoryCount) &&
+  isUniqueStrings((value.categories as { category: string }[]).map(item => item.category));
+
+/** A categorized rule's scan-time counts; terminal coverage carries none. */
+export const isFeatureRatingCategoryCounts = (value: unknown): value is FeatureRatingCategoryCounts => {
+  if (!hasSafeShape(value) || !isRecord(value)) return false;
+  if (
+    !hasExactKeys(value, ['ruleId', 'coverage', 'receipt', 'evaluated', 'categories']) ||
+    !isOneOf(CATEGORIZED_RULES, value.ruleId) ||
+    !isOneOf(COVERAGE, value.coverage) ||
+    !isFeatureRatingEvidenceReceipt(value.receipt) ||
+    value.receipt.kind !== 'scan' ||
+    !isFeatureRatingCategoryCountSet({ evaluated: value.evaluated, categories: value.categories })
+  ) {
+    return false;
+  }
+  return !TERMINAL_COVERAGE.has(value.coverage as string) || (value.evaluated === 0 && (value.categories as unknown[]).length === 0);
+};
+
 /** Optional fields shared by inputs and results; `observedAt` is required exactly for observed evidence. */
 const hasValidSharedOptionals = (value: Record<string, unknown>): boolean =>
   (value.category === undefined || isCategory(value.category)) &&
@@ -285,13 +329,39 @@ const isSameOrderSource = (order: FeatureRatingAuthorityOrder, publicationId: st
   order.publicationId === publicationId && order.portalRunId === portalRunId && order.pluginRunId === pluginRunId;
 
 /**
+ * A stored categorized result is the uncategorized whole. Unless its coverage is terminal, it has
+ * exactly one counts entry from the same publication with the same coverage; counts never stand
+ * without their result.
+ */
+const hasMatchingCategoryCounts = (value: unknown, results: readonly FeatureRatingRuleResult[], publicationId: string): boolean => {
+  const categorized = results.filter(result => CATEGORIZED_RULES.has(result.ruleId));
+  if (categorized.some(result => result.category !== undefined)) return false;
+  if (
+    value !== undefined &&
+    (!Array.isArray(value) || value.length > FEATURE_RATING_CATEGORIZED_RULE_IDS.length || !value.every(isFeatureRatingCategoryCounts))
+  )
+    return false;
+  const counts = (value ?? []) as FeatureRatingCategoryCounts[];
+  if (!isUniqueStrings(counts.map(item => item.ruleId))) return false;
+  const countsMatch = counts.every(item => {
+    const result = categorized.find(candidate => candidate.ruleId === item.ruleId);
+    return result !== undefined && result.coverage === item.coverage && item.receipt.publicationId === publicationId;
+  });
+  return countsMatch && categorized.every(result => TERMINAL_COVERAGE.has(result.coverage) || counts.some(item => item.ruleId === result.ruleId));
+};
+
+/**
  * Validates a private rating document: one view set, stored (non-read-time) results only,
  * one result per rule and category, and an expiry equal to the earliest result expiry.
  */
 export const isFeatureRatingDocument = (value: unknown): value is FeatureRatingDocument => {
   if (!hasSafeShape(value) || !isRecord(value)) return false;
   if (
-    !hasExactKeys(value, ['schemaVersion', 'scope', 'sourceBinding', 'authorityOrder', 'catalogVersion', 'evaluatedAt', 'results'], ['expiresAt']) ||
+    !hasExactKeys(
+      value,
+      ['schemaVersion', 'scope', 'sourceBinding', 'authorityOrder', 'catalogVersion', 'evaluatedAt', 'results'],
+      ['expiresAt', 'categoryCounts']
+    ) ||
     value.schemaVersion !== FEATURE_RATING_SCHEMA_VERSION ||
     !isFeatureRatingScope(value.scope) ||
     !isEnvironmentSourceBindingV1(value.sourceBinding) ||
@@ -313,10 +383,18 @@ export const isFeatureRatingDocument = (value: unknown): value is FeatureRatingD
   const results = value.results as FeatureRatingRuleResult[];
   if (results.some(result => result.binding === 'read-time')) return false;
   if (new Set(results.map(resultKey)).size !== results.length) return false;
+  if (!hasMatchingCategoryCounts(value.categoryCounts, results, value.sourceBinding.publicationId)) return false;
   const expiries = results.flatMap(result => (result.expiresAt === undefined ? [] : [Date.parse(result.expiresAt)]));
   return expiries.length === 0
     ? value.expiresAt === undefined
     : value.expiresAt !== undefined && Date.parse(value.expiresAt) === Math.min(...expiries);
+};
+
+/** A categorized rule keeps one uncategorized entry per day, with its counts exactly when rated. */
+const hasHistoryCategoryCounts = (value: Record<string, unknown>): boolean => {
+  if (!CATEGORIZED_RULES.has(value.ruleId as string)) return value.categoryCounts === undefined;
+  if (value.category !== undefined) return false;
+  return value.status === 'rated' ? isFeatureRatingCategoryCountSet(value.categoryCounts) : value.categoryCounts === undefined;
 };
 
 export const isFeatureRatingHistoryEntry = (value: unknown): value is FeatureRatingHistoryEntry => {
@@ -336,9 +414,10 @@ export const isFeatureRatingHistoryEntry = (value: unknown): value is FeatureRat
     value.evaluatedAt.startsWith(`${value.date}T`) &&
     (value.category === undefined || isCategory(value.category)) &&
     (value.policyRevision === undefined || isRevision(value.policyRevision)) &&
-    (value.dependencyScopes === undefined || isFeatureRatingDependencyScopes(value.dependencyScopes));
+    (value.dependencyScopes === undefined || isFeatureRatingDependencyScopes(value.dependencyScopes)) &&
+    hasHistoryCategoryCounts(value);
   if (!common) return false;
-  const optional = ['category', 'policyRevision', 'dependencyScopes'];
+  const optional = ['category', 'policyRevision', 'dependencyScopes', 'categoryCounts'];
   if (value.status === 'rated') {
     return (
       hasExactKeys(value, [...required, 'score', 'band'], optional) &&

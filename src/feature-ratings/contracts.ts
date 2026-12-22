@@ -108,6 +108,13 @@ export const FEATURE_RATING_RULE_IDS = [
 ] as const;
 export type FeatureRatingRuleId = (typeof FEATURE_RATING_RULE_IDS)[number];
 
+/**
+ * Rules rated over the categories each reader may see. The producer stores per-category
+ * counts with the result, and readers recompute the rule from the counts they may see.
+ */
+export const FEATURE_RATING_CATEGORIZED_RULE_IDS = ['recommendations.high-priority'] as const;
+export type FeatureRatingCategorizedRuleId = (typeof FEATURE_RATING_CATEGORIZED_RULE_IDS)[number];
+
 /** Each rule's declared evidence binding. Read-time rules are never stored. */
 export const FEATURE_RATING_RULE_BINDINGS: Readonly<Record<FeatureRatingRuleId, FeatureRatingEvidenceBinding>> = {
   'spend.budget': 'same-run',
@@ -117,7 +124,7 @@ export const FEATURE_RATING_RULE_BINDINGS: Readonly<Record<FeatureRatingRuleId, 
   'commitments.coverage': 'same-run',
   'commitments.expiry': 'same-run',
   'hybrid-benefit.applied': 'same-run',
-  'recommendations.high-priority': 'read-time',
+  'recommendations.high-priority': 'same-run',
   'security.secure-score': 'same-run',
   'security.patching': 'same-run',
   'perimeter.management-exposure': 'same-run',
@@ -168,6 +175,7 @@ export const FEATURE_RATING_LIMITS = {
   factKeys: 12,
   factStringChars: 120,
   categoryChars: 64,
+  categoriesPerRule: 32,
   outcomeChars: 64,
   revisionChars: 128,
   remediationChars: 240,
@@ -302,6 +310,38 @@ export interface FeatureRatingNotRatedRuleResult extends FeatureRatingRuleResult
 
 export type FeatureRatingRuleResult = FeatureRatingRatedRuleResult | FeatureRatingNotRatedRuleResult;
 
+/** One canonical category's counts for a categorized rule. */
+export interface FeatureRatingCategoryCount {
+  /** Canonical category name, as the shared category resolver returns it. */
+  category: string;
+  /** Active, scored items at or above the rule's high-priority score. */
+  highPriority: number;
+  /** Of `highPriority`, the items at or above the rule's proven-problem score. */
+  highScoring: number;
+  /** Active items with no score: reported, never counted. */
+  unscored: number;
+}
+
+/** Per-category counts over one shared population: enough to rate the rule over any subset of categories. */
+export interface FeatureRatingCategoryCountSet {
+  /** In-scope resources: the shared denominator, whichever categories are counted. */
+  evaluated: number;
+  /** One entry per category with at least one counted or unscored item. */
+  categories: FeatureRatingCategoryCount[];
+}
+
+/**
+ * A categorized rule's counts, recorded at scan time with its stored result, so readers can
+ * rate the rule over only the categories they may see. Terminal coverage carries no counts:
+ * `evaluated` is 0 and `categories` is empty.
+ */
+export interface FeatureRatingCategoryCounts extends FeatureRatingCategoryCountSet {
+  ruleId: FeatureRatingCategorizedRuleId;
+  coverage: FeatureRatingCoverageState;
+  /** The scan whose view set publication the counts came from: the document's own. */
+  receipt: { kind: 'scan'; publicationId: string };
+}
+
 /**
  * The private rating document for one scope from one evaluation. Written by the
  * provider engine, read only by the API, never served raw.
@@ -318,6 +358,11 @@ export interface FeatureRatingDocument {
   /** Earliest expiry across results, present exactly when a result has one. */
   expiresAt?: string;
   results: FeatureRatingRuleResult[];
+  /**
+   * Counts for each categorized rule with a stored result, one entry per rule. Readers
+   * recompute those rules from the categories they may see; the stored result covers all.
+   */
+  categoryCounts?: FeatureRatingCategoryCounts[];
 }
 
 /** One rule (and category) result for one UTC day. */
@@ -339,6 +384,11 @@ export interface FeatureRatingHistoryEntry {
   evaluatedAt: string;
   policyRevision?: string;
   dependencyScopes?: FeatureRatingDependencyScopes;
+  /**
+   * Present exactly for a rated categorized rule: the day's counts, so a reader's trend is
+   * rebuilt from only the categories they may see.
+   */
+  categoryCounts?: FeatureRatingCategoryCountSet;
 }
 
 /** Monthly rating history file for one scope. */

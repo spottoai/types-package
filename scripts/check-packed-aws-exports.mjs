@@ -52,8 +52,8 @@ if (!root.isMicrosoft365OptimizationConfigurationInput(optimizationInput) || !ro
   throw new Error('Packed Microsoft 365 management/read boundaries failed.');
 `;
 const packedFeatureRatingsProbe = `
-if (root.FEATURE_RATING_AREA_IDS.length !== 12 || root.FEATURE_RATING_RULE_BINDINGS['recommendations.high-priority'] !== 'read-time' ||
-    !['isFeatureRatingRuleInput','isFeatureRatingRuleResult','isFeatureRatingDocument','isFeatureRatingHistoryMonth','isFeatureRatingsCompanyGridResponse'].every(name => typeof root[name] === 'function') ||
+if (root.FEATURE_RATING_AREA_IDS.length !== 12 || root.FEATURE_RATING_RULE_BINDINGS['recommendations.high-priority'] !== 'same-run' ||
+    !['isFeatureRatingRuleInput','isFeatureRatingRuleResult','isFeatureRatingDocument','isFeatureRatingHistoryMonth','isFeatureRatingsCompanyGridResponse','isFeatureRatingCategoryCounts'].every(name => typeof root[name] === 'function') ||
     root.isFeatureRatingDocument({}) || !root.isFeatureRatingScoreInBand(80, 'good'))
   throw new Error('Packed feature ratings contracts failed.');
 `;

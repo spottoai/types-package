@@ -147,7 +147,9 @@ for (const [build, api] of builds) {
       assert.ok(api.FEATURE_RATING_AREA_IDS.includes(ruleId.split('.')[0]), `${ruleId} belongs to a known area`);
       assert.ok(api.FEATURE_RATING_RULE_BINDINGS[ruleId], `${ruleId} declares a binding`);
     }
-    assert.equal(api.FEATURE_RATING_RULE_BINDINGS['recommendations.high-priority'], 'read-time');
+    assert.equal(api.FEATURE_RATING_RULE_BINDINGS['recommendations.high-priority'], 'same-run');
+    assert.deepEqual(api.FEATURE_RATING_CATEGORIZED_RULE_IDS, ['recommendations.high-priority']);
+    assert.equal(Object.values(api.FEATURE_RATING_RULE_BINDINGS).includes('read-time'), false, 'no catalog rule is read-time');
     assert.deepEqual(api.FEATURE_RATING_NOT_RATED_REASONS.slice(0, 3), ['failed', 'unavailable', 'stale'], 'precedence order');
     assert.deepEqual(api.FEATURE_RATING_BAND_RANGES.good, { min: 80, max: 100 });
   });
@@ -184,9 +186,9 @@ for (const [build, api] of builds) {
     assert.equal(api.isFeatureRatingRuleInput({ ...input, missingNotEnumerated: true }), false);
     assert.equal(api.isFeatureRatingRuleInput({ ...input, coverage: 'partial', missingNotEnumerated: true }), true);
     assert.equal(api.isFeatureRatingRuleInput({ ...input, observedAt: completedAt }), false, 'same-run inputs carry no observation time');
-    const readTime = { ruleId: 'recommendations.high-priority', coverage: 'complete', binding: 'read-time', metric: { kind: 'quotient', numerator: 14, denominator: 9, evaluated: 9 } };
-    assert.equal(api.isFeatureRatingRuleInput(readTime), true, 'a density can exceed its population');
-    assert.equal(api.isFeatureRatingRuleInput({ ...readTime, receipt }), false, 'read-time inputs carry no receipt');
+    const density = { ruleId: 'recommendations.high-priority', coverage: 'complete', binding: 'same-run', receipt, metric: { kind: 'quotient', numerator: 14, denominator: 9, evaluated: 9 } };
+    assert.equal(api.isFeatureRatingRuleInput(density), true, 'a density can exceed its population');
+    assert.equal(api.isFeatureRatingRuleInput({ ...density, binding: 'read-time', receipt: undefined }), false, 'binding is the catalog binding');
     const budget = { ruleId: 'spend.budget', coverage: 'complete', binding: 'same-run', receipt, metric: { kind: 'quotient', numerator: 1250.5, denominator: 1000, evaluated: 1 } };
     assert.equal(api.isFeatureRatingRuleInput(budget), true, 'forecast over budget');
     assert.equal(api.isFeatureRatingRuleInput({ ...budget, metric: { kind: 'proportion', matching: 5, evaluated: 4, unknown: 0 } }), false);
@@ -229,8 +231,7 @@ for (const [build, api] of builds) {
     assert.equal(api.isFeatureRatingDocument({ ...document, authorityOrder: { ...authorityOrder, publicationId: 'other' } }), false);
     assert.equal(api.isFeatureRatingDocument({ ...document, weights: {} }), false, 'documents store no weights');
     const readTime = { ...rated, ruleId: 'recommendations.high-priority', binding: 'read-time' };
-    assert.equal(api.isFeatureRatingRuleResult(readTime), true);
-    assert.equal(api.isFeatureRatingDocument({ ...document, results: [readTime] }), false, 'read-time results are never stored');
+    assert.equal(api.isFeatureRatingRuleResult(readTime), false, 'binding is the catalog binding');
     assert.equal(api.isFeatureRatingDocument({ ...document, results: [{ ...rated, binding: 'observed', observedAt: completedAt }] }), false);
     const expiring = { ...monitoring, expiresAt: '2027-01-10T00:00:00.000Z' };
     assert.equal(api.isFeatureRatingDocument({ ...document, results: [rated, expiring] }), false, 'expiry must be recorded');
@@ -238,6 +239,40 @@ for (const [build, api] of builds) {
     assert.equal(api.isFeatureRatingDocument({ ...document, results: [rated, expiring], expiresAt: '2027-01-11T00:00:00.000Z' }), false);
     assert.equal(api.isFeatureRatingDocument({ ...document, expiresAt: '2027-01-10T00:00:00.000Z' }), false);
     assert.equal(api.isFeatureRatingDocument({ ...document, results: [{ ...monitoring, dependencyScopes: undefined }] }), false);
+  });
+
+  test(`${build}: categorized rules store per-category counts with their result`, () => {
+    const recommendations = { ...rated, ruleId: 'recommendations.high-priority', score: 62, band: 'needs-attention', metricValue: 5, evidence: 'There are 5 weighted high-priority recommendations per 100 resources.' };
+    const counts = {
+      ruleId: 'recommendations.high-priority',
+      coverage: 'complete',
+      receipt,
+      evaluated: 40,
+      categories: [
+        { category: 'Security', highPriority: 1, highScoring: 1, unscored: 0 },
+        { category: 'Cost', highPriority: 0, highScoring: 0, unscored: 2 },
+      ],
+    };
+    const withCounts = { ...document, results: [rated, recommendations], categoryCounts: [counts] };
+    assert.equal(api.isFeatureRatingCategoryCounts(counts), true);
+    assert.equal(api.isFeatureRatingDocument(withCounts), true);
+    assert.equal(api.isFeatureRatingDocument({ ...withCounts, categoryCounts: undefined }), false, 'a categorized result needs its counts');
+    assert.equal(api.isFeatureRatingDocument({ ...document, categoryCounts: [counts] }), false, 'counts never stand without a result');
+    const unsupported = { ...notRated, ruleId: 'recommendations.high-priority', reason: 'unsupported', coverage: 'unsupported', evidence: 'Not rated: this check is not available for this subscription yet.' };
+    assert.equal(api.isFeatureRatingDocument({ ...document, results: [rated, unsupported] }), true, 'terminal coverage needs no counts');
+    assert.equal(api.isFeatureRatingDocument({ ...withCounts, categoryCounts: [counts, counts] }), false);
+    assert.equal(api.isFeatureRatingDocument({ ...withCounts, categoryCounts: [{ ...counts, receipt: { kind: 'scan', publicationId: 'other' } }] }), false, 'same publication');
+    assert.equal(api.isFeatureRatingDocument({ ...withCounts, categoryCounts: [{ ...counts, coverage: 'partial' }] }), false, 'same coverage as the result');
+    assert.equal(api.isFeatureRatingDocument({ ...withCounts, results: [rated, { ...recommendations, category: 'Security' }] }), false, 'the stored result is the whole');
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, ruleId: 'backups.protection' }), false, 'only categorized rules');
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, categories: [{ category: 'Security', highPriority: 1, highScoring: 2, unscored: 0 }] }), false);
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, categories: [counts.categories[0], counts.categories[0]] }), false, 'one entry per category');
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, categories: [{ category: 'Cost', highPriority: 0, highScoring: 0, unscored: 0 }] }), false, 'no empty categories');
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, receipt: { kind: 'observation', evaluationId: 'e', subscriptionId: 's', completedAt } }), false);
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, coverage: 'unavailable' }), false, 'terminal coverage carries no counts');
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, coverage: 'unavailable', evaluated: 0, categories: [] }), true);
+    const many = Array.from({ length: 33 }, (_, index) => ({ category: `category-${index}`, highPriority: 1, highScoring: 0, unscored: 0 }));
+    assert.equal(api.isFeatureRatingCategoryCounts({ ...counts, categories: many }), false, 'bounded categories');
   });
 
   test(`${build}: history months hold one entry per day, rule and category`, () => {
@@ -248,7 +283,16 @@ for (const [build, api] of builds) {
     assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [{ ...entry, date: '2026-12-21' }] }), false, 'date matches the evaluation day');
     assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [{ ...entry, date: '2026-12-32' }] }), false);
     const relabelled = { ...entry, ruleId: 'recommendations.high-priority' };
-    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [relabelled] }), false, 'read-time rules keep no history');
+    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [relabelled] }), false, 'a rated categorized entry needs its counts');
+    const categoryCounts = { evaluated: 40, categories: [{ category: 'Security', highPriority: 1, highScoring: 0, unscored: 0 }] };
+    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [{ ...relabelled, categoryCounts }] }), true);
+    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [{ ...relabelled, categoryCounts, category: 'Security' }] }), false, 'one uncategorized entry');
+    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [{ ...entry, categoryCounts }] }), false, 'counts only for categorized rules');
+    const notRatedEntry = { ...relabelled, status: 'not-rated', reason: 'unavailable', coverage: 'unavailable', score: undefined, band: undefined };
+    delete notRatedEntry.score;
+    delete notRatedEntry.band;
+    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [notRatedEntry] }), true);
+    assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [{ ...notRatedEntry, categoryCounts }] }), false);
     const monitoringEntry = { ...entry, ruleId: 'monitoring.routing', score: 85, band: 'good' };
     assert.equal(api.isFeatureRatingHistoryMonth({ ...month, entries: [monitoringEntry] }), false, 'monitoring history needs provenance');
     assert.equal(
