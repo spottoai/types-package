@@ -11,6 +11,7 @@ import {
   isSourceIdentity,
 } from '../environment/internal';
 import {
+  FEATURE_RATING_ACCESS_SOURCES,
   FEATURE_RATING_ADJUSTMENTS,
   FEATURE_RATING_AREA_IDS,
   FEATURE_RATING_BAND_RANGES,
@@ -45,6 +46,7 @@ import {
 } from './contracts';
 
 const BANDS = new Set<string>(FEATURE_RATING_BANDS);
+const ACCESS_SOURCES = new Set<string>(FEATURE_RATING_ACCESS_SOURCES);
 const REASONS = new Set<string>(FEATURE_RATING_NOT_RATED_REASONS);
 const COVERAGE = new Set<string>(FEATURE_RATING_COVERAGE_STATES);
 const BINDINGS = new Set<string>(FEATURE_RATING_EVIDENCE_BINDINGS);
@@ -80,6 +82,16 @@ const isUtcDate = (value: unknown): value is string => {
   return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString().startsWith(value);
 };
 /** Dense JSON arrays only, with every list bounded. */
+/** A non-empty, duplicate-free list of known access sources. */
+const isAccessSourceList = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.length >= 1 &&
+  value.length <= FEATURE_RATING_ACCESS_SOURCES.length &&
+  value.every(item => isOneOf(ACCESS_SOURCES, item)) &&
+  isUniqueStrings(value as string[]);
+const isRetainedEvidence = (value: unknown): boolean =>
+  isRecord(value) && hasExactKeys(value, ['observedAt']) && isCanonicalUtcTimestamp(value.observedAt);
+const notAfter = (earlier: string, later: string): boolean => Date.parse(earlier) <= Date.parse(later);
 const hasSafeShape = (value: unknown): boolean => hasSafeContainerShape(value, 0, new Set(), true, MAX_LIST_ITEMS);
 
 /** True when the score is a whole number inside the band's inclusive range. */
@@ -263,7 +275,7 @@ export const isFeatureRatingRuleInput = (value: unknown): value is FeatureRating
   hasExactKeys(
     value,
     ['ruleId', 'coverage', 'binding'],
-    [...SHARED_OPTIONAL_KEYS, 'receipt', 'metric', 'missingNotEnumerated', 'provenProblems', 'conditions']
+    [...SHARED_OPTIONAL_KEYS, 'receipt', 'metric', 'missingNotEnumerated', 'provenProblems', 'conditions', 'accessDenied', 'retained']
   ) &&
   isOneOf(RULE_IDS, value.ruleId) &&
   isOneOf(COVERAGE, value.coverage) &&
@@ -275,6 +287,12 @@ export const isFeatureRatingRuleInput = (value: unknown): value is FeatureRating
   (value.provenProblems === undefined || isOutcomeList(value.provenProblems)) &&
   (value.conditions === undefined || isOutcomeList(value.conditions)) &&
   (TERMINAL_COVERAGE.has(value.coverage as string) || hasRequiredProvenance(value)) &&
+  // Retained values stand in for a full read, so they never come with a terminal coverage state.
+  (value.retained === undefined || (isRetainedEvidence(value.retained) && !TERMINAL_COVERAGE.has(value.coverage as string))) &&
+  // A refusal is recorded only where it cost the rule something: partial or no coverage, or retained values.
+  (value.accessDenied === undefined ||
+    (isAccessSourceList(value.accessDenied) &&
+      (value.retained !== undefined || (value.coverage !== 'complete' && value.coverage !== 'complete-empty')))) &&
   hasValidSharedOptionals(value);
 
 const isEvidenceSentence = (value: unknown): boolean => isDisplayText(value, FEATURE_RATING_LIMITS.evidenceSentenceChars);
@@ -289,12 +307,17 @@ export const isFeatureRatingRuleResult = (value: unknown): value is FeatureRatin
     isOneOf(BINDINGS, value.binding) &&
     value.binding === FEATURE_RATING_RULE_BINDINGS[value.ruleId as FeatureRatingRuleId] &&
     isEvidenceSentence(value.evidence) &&
-    hasValidSharedOptionals(value);
+    hasValidSharedOptionals(value) &&
+    (value.asOf === undefined || isCanonicalUtcTimestamp(value.asOf)) &&
+    // A refusal is reported only where it cost the rule something: not rated, partial, or retained values.
+    (value.accessDenied === undefined ||
+      (isAccessSourceList(value.accessDenied) && (value.status === 'not-rated' || value.coverage === 'partial' || value.asOf !== undefined)));
   if (!common) return false;
   const base = ['ruleId', 'ruleVersion', 'coverage', 'binding', 'evidence', 'status'];
+  const resultOptionals = [...SHARED_OPTIONAL_KEYS, 'accessDenied', 'asOf'];
   if (value.status === 'rated') {
     if (
-      !hasExactKeys(value, [...base, 'score', 'band', 'metricValue', 'adjustments'], [...SHARED_OPTIONAL_KEYS, 'outcome', 'boundsAgreed']) ||
+      !hasExactKeys(value, [...base, 'score', 'band', 'metricValue', 'adjustments'], [...resultOptionals, 'outcome', 'boundsAgreed']) ||
       TERMINAL_COVERAGE.has(value.coverage as string) ||
       !isOneOf(BANDS, value.band) ||
       !isFeatureRatingScoreInBand(value.score, value.band as FeatureRatingBand) ||
@@ -316,7 +339,7 @@ export const isFeatureRatingRuleResult = (value: unknown): value is FeatureRatin
   }
   if (value.status === 'not-rated') {
     return (
-      hasExactKeys(value, [...base, 'reason'], SHARED_OPTIONAL_KEYS) &&
+      hasExactKeys(value, [...base, 'reason'], resultOptionals) &&
       isOneOf(REASONS, value.reason) &&
       (!TERMINAL_COVERAGE.has(value.coverage as string) || value.reason === value.coverage)
     );
@@ -382,6 +405,8 @@ export const isFeatureRatingDocument = (value: unknown): value is FeatureRatingD
   }
   const results = value.results as FeatureRatingRuleResult[];
   if (results.some(result => result.binding === 'read-time')) return false;
+  const evaluatedAt = value.evaluatedAt;
+  if (results.some(result => result.asOf !== undefined && !notAfter(result.asOf, evaluatedAt))) return false;
   if (new Set(results.map(resultKey)).size !== results.length) return false;
   if (!hasMatchingCategoryCounts(value.categoryCounts, results, value.sourceBinding.publicationId)) return false;
   const expiries = results.flatMap(result => (result.expiresAt === undefined ? [] : [Date.parse(result.expiresAt)]));
@@ -415,9 +440,10 @@ export const isFeatureRatingHistoryEntry = (value: unknown): value is FeatureRat
     (value.category === undefined || isCategory(value.category)) &&
     (value.policyRevision === undefined || isRevision(value.policyRevision)) &&
     (value.dependencyScopes === undefined || isFeatureRatingDependencyScopes(value.dependencyScopes)) &&
+    (value.asOf === undefined || (isCanonicalUtcTimestamp(value.asOf) && notAfter(value.asOf, value.evaluatedAt as string))) &&
     hasHistoryCategoryCounts(value);
   if (!common) return false;
-  const optional = ['category', 'policyRevision', 'dependencyScopes', 'categoryCounts'];
+  const optional = ['category', 'policyRevision', 'dependencyScopes', 'categoryCounts', 'asOf'];
   if (value.status === 'rated') {
     return (
       hasExactKeys(value, [...required, 'score', 'band'], optional) &&
@@ -485,14 +511,29 @@ const isTrendComparison = (value: unknown): boolean =>
   isOneOf(BANDS, value.previousBand) &&
   isFeatureRatingScoreInBand(value.previousScore, value.previousBand as FeatureRatingBand);
 
+const isAccessNeed = (value: unknown): boolean =>
+  isRecord(value) &&
+  hasExactKeys(value, ['source', 'missing', 'fix']) &&
+  isOneOf(ACCESS_SOURCES, value.source) &&
+  isDisplayText(value.missing, FEATURE_RATING_LIMITS.accessLabelChars) &&
+  isDisplayText(value.fix, FEATURE_RATING_LIMITS.remediationChars);
+const isAccessNeeds = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.length >= 1 &&
+  value.length <= FEATURE_RATING_ACCESS_SOURCES.length &&
+  value.every(isAccessNeed) &&
+  isUniqueStrings((value as Array<{ source: string }>).map(need => need.source));
+
 const isRuleView = (value: unknown, areaId: string, subscriptionId: string): boolean => {
   if (!isRecord(value)) return false;
   if (
     !hasExactKeys(
       value,
       ['ruleId', 'status', 'evidence', 'checks', 'target'],
-      ['score', 'band', 'reason', 'trend', 'nextStep', 'visibleCategoriesOnly']
+      ['score', 'band', 'reason', 'trend', 'nextStep', 'visibleCategoriesOnly', 'asOf', 'accessNeeded']
     ) ||
+    (value.asOf !== undefined && !isCanonicalUtcTimestamp(value.asOf)) ||
+    (value.accessNeeded !== undefined && !isAccessNeeds(value.accessNeeded)) ||
     !isOneOf(RULE_IDS, value.ruleId) ||
     !value.ruleId.startsWith(`${areaId}.`) ||
     !isEvidenceSentence(value.evidence) ||

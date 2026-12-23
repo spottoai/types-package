@@ -184,7 +184,35 @@ export const FEATURE_RATING_LIMITS = {
   dependencyScopes: 200,
   resultsPerDocument: 200,
   historyEntriesPerMonth: 31 * 200,
+  /** Short "what is missing" label for an access source, e.g. "Reservations access". */
+  accessLabelChars: 80,
 } as const;
+
+/**
+ * Reads a cloud provider can refuse (HTTP 401 or 403) that keep a rule from being rated in full.
+ * A producer records each source it was denied, so the grid can say "Needs access" and name the
+ * fix. The fixed, product-authored fix text for each source lives in the shared rule catalog.
+ */
+export const FEATURE_RATING_ACCESS_SOURCES = [
+  'cost-data',
+  'reservations',
+  'savings-plans',
+  'security-posture',
+  'key-vault-metadata',
+  'tenant-root-reader',
+  'directory-principals',
+] as const;
+export type FeatureRatingAccessSourceId = (typeof FEATURE_RATING_ACCESS_SOURCES)[number];
+
+/**
+ * Evidence carried over from the last successful collection after the current read failed.
+ * The rule's values describe the provider as it was at `observedAt`; the catalog decides how
+ * long such values may still be rated.
+ */
+export interface FeatureRatingRetainedEvidence {
+  /** When the retained values were last collected successfully. Canonical UTC. */
+  observedAt: string;
+}
 
 /**
  * The completed view set authority's ordering inputs, as its publisher compares them:
@@ -273,6 +301,13 @@ export interface FeatureRatingRuleInput {
   /** Earliest expiry of time-bound facts the input relies on. */
   expiresAt?: string;
   dependencyScopes?: FeatureRatingDependencyScopes;
+  /**
+   * Sources the provider refused to read for this rule. Present only when the refusal left the
+   * rule partial or unrated, or when its values are retained from an earlier collection.
+   */
+  accessDenied?: FeatureRatingAccessSourceId[];
+  /** Present when the values come from the last successful collection, not this run. */
+  retained?: FeatureRatingRetainedEvidence;
 }
 
 interface FeatureRatingRuleResultBase {
@@ -288,6 +323,10 @@ interface FeatureRatingRuleResultBase {
   policyRevision?: string;
   expiresAt?: string;
   dependencyScopes?: FeatureRatingDependencyScopes;
+  /** Copied from the input when the result is not rated, partial, or rated from retained values. */
+  accessDenied?: FeatureRatingAccessSourceId[];
+  /** When the rule was rated (or judged stale) from retained values: their collection time. */
+  asOf?: string;
 }
 
 export interface FeatureRatingRatedRuleResult extends FeatureRatingRuleResultBase {
@@ -384,6 +423,8 @@ export interface FeatureRatingHistoryEntry {
   evaluatedAt: string;
   policyRevision?: string;
   dependencyScopes?: FeatureRatingDependencyScopes;
+  /** The result's `asOf`, when it was rated from retained values. Never after `evaluatedAt`. */
+  asOf?: string;
   /**
    * Present exactly for a rated categorized rule: the day's counts, so a reader's trend is
    * rebuilt from only the categories they may see.
@@ -416,6 +457,15 @@ export type FeatureRatingActionTarget =
   | (FeatureRatingActionTargetBase & { page: 'backups'; query?: { status: 'failed' | 'notProtected' } })
   | (FeatureRatingActionTargetBase & { page: Exclude<FeatureRatingTargetPage, 'commitments' | 'backups'> });
 
+/** A refused read and its fixed, product-authored fix, as the reader sees it. */
+export interface FeatureRatingAccessNeed {
+  source: FeatureRatingAccessSourceId;
+  /** Short label of what is missing, e.g. "Reservations access". */
+  missing: string;
+  /** One sentence naming what to grant, e.g. "Grant the connector the Reservations Reader role…". */
+  fix: string;
+}
+
 /** A visible rule as a reader sees it, with its fixed guidance text. */
 export interface FeatureRatingRuleView {
   ruleId: FeatureRatingRuleId;
@@ -432,6 +482,10 @@ export interface FeatureRatingRuleView {
   target: FeatureRatingActionTarget;
   /** True when the rule was recomputed over only the categories the reader may see. */
   visibleCategoriesOnly?: boolean;
+  /** When the rule was rated from retained values: their collection time. */
+  asOf?: string;
+  /** Refused reads that kept this rule partial or unrated, or its values retained, with their fixes. */
+  accessNeeded?: FeatureRatingAccessNeed[];
 }
 
 export type FeatureRatingCellNote = 'partial' | 'stale' | 'visible-rules-only' | 'objectives-unavailable';
