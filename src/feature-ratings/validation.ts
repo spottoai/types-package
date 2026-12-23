@@ -92,6 +92,14 @@ const isAccessSourceList = (value: unknown): boolean =>
 const isRetainedEvidence = (value: unknown): boolean =>
   isRecord(value) && hasExactKeys(value, ['observedAt']) && isCanonicalUtcTimestamp(value.observedAt);
 const notAfter = (earlier: string, later: string): boolean => Date.parse(earlier) <= Date.parse(later);
+/** Reasons that say nothing was read, so they never come with retained values. */
+const NOT_RETAINED_REASONS = new Set(['failed', 'unavailable', 'not-collected', 'unsupported']);
+/** Retained values pair only with coverage that describes them and a reason that allows them. */
+const isRetainedState = (coverage: unknown, status: unknown, reason: unknown): boolean =>
+  !TERMINAL_COVERAGE.has(coverage as string) && (status === 'rated' || !NOT_RETAINED_REASONS.has(reason as string));
+/** A refusal is reported only where it cost the rule something: partial or no coverage, or retained values. */
+const isRefusalPlaced = (coverage: unknown, asOf: unknown): boolean =>
+  asOf !== undefined || coverage === 'partial' || TERMINAL_COVERAGE.has(coverage as string);
 const hasSafeShape = (value: unknown): boolean => hasSafeContainerShape(value, 0, new Set(), true, MAX_LIST_ITEMS);
 
 /** True when the score is a whole number inside the band's inclusive range. */
@@ -308,10 +316,12 @@ export const isFeatureRatingRuleResult = (value: unknown): value is FeatureRatin
     value.binding === FEATURE_RATING_RULE_BINDINGS[value.ruleId as FeatureRatingRuleId] &&
     isEvidenceSentence(value.evidence) &&
     hasValidSharedOptionals(value) &&
-    (value.asOf === undefined || isCanonicalUtcTimestamp(value.asOf)) &&
-    // A refusal is reported only where it cost the rule something: not rated, partial, or retained values.
-    (value.accessDenied === undefined ||
-      (isAccessSourceList(value.accessDenied) && (value.status === 'not-rated' || value.coverage === 'partial' || value.asOf !== undefined)));
+    (value.asOf === undefined ||
+      (isCanonicalUtcTimestamp(value.asOf) &&
+        isRetainedState(value.coverage, value.status, value.reason) &&
+        // A rating from retained values lapses when they pass the rule's age.
+        (value.status !== 'rated' || (typeof value.expiresAt === 'string' && Date.parse(value.expiresAt) > Date.parse(value.asOf))))) &&
+    (value.accessDenied === undefined || (isAccessSourceList(value.accessDenied) && isRefusalPlaced(value.coverage, value.asOf)));
   if (!common) return false;
   const base = ['ruleId', 'ruleVersion', 'coverage', 'binding', 'evidence', 'status'];
   const resultOptionals = [...SHARED_OPTIONAL_KEYS, 'accessDenied', 'asOf'];
@@ -407,6 +417,13 @@ export const isFeatureRatingDocument = (value: unknown): value is FeatureRatingD
   if (results.some(result => result.binding === 'read-time')) return false;
   const evaluatedAt = value.evaluatedAt;
   if (results.some(result => result.asOf !== undefined && !notAfter(result.asOf, evaluatedAt))) return false;
+  // A retained rating is already expired when it does not outlive its evaluation.
+  if (
+    results.some(
+      result => result.status === 'rated' && result.asOf !== undefined && !(Date.parse(result.expiresAt as string) > Date.parse(evaluatedAt))
+    )
+  )
+    return false;
   if (new Set(results.map(resultKey)).size !== results.length) return false;
   if (!hasMatchingCategoryCounts(value.categoryCounts, results, value.sourceBinding.publicationId)) return false;
   const expiries = results.flatMap(result => (result.expiresAt === undefined ? [] : [Date.parse(result.expiresAt)]));
@@ -440,7 +457,10 @@ export const isFeatureRatingHistoryEntry = (value: unknown): value is FeatureRat
     (value.category === undefined || isCategory(value.category)) &&
     (value.policyRevision === undefined || isRevision(value.policyRevision)) &&
     (value.dependencyScopes === undefined || isFeatureRatingDependencyScopes(value.dependencyScopes)) &&
-    (value.asOf === undefined || (isCanonicalUtcTimestamp(value.asOf) && notAfter(value.asOf, value.evaluatedAt as string))) &&
+    (value.asOf === undefined ||
+      (isCanonicalUtcTimestamp(value.asOf) &&
+        notAfter(value.asOf, value.evaluatedAt as string) &&
+        isRetainedState(value.coverage, value.status, value.reason))) &&
     hasHistoryCategoryCounts(value);
   if (!common) return false;
   const optional = ['category', 'policyRevision', 'dependencyScopes', 'categoryCounts', 'asOf'];
@@ -524,7 +544,15 @@ const isAccessNeeds = (value: unknown): boolean =>
   value.every(isAccessNeed) &&
   isUniqueStrings((value as Array<{ source: string }>).map(need => need.source));
 
-const isRuleView = (value: unknown, areaId: string, subscriptionId: string): boolean => {
+/** Grid context for a rule view: whether its cell is partial, and the latest an `asOf` may be. */
+interface RuleViewContext {
+  areaId: string;
+  subscriptionId: string;
+  partial: boolean;
+  asOfCeiling: number;
+}
+
+const isRuleView = (value: unknown, { areaId, subscriptionId, partial, asOfCeiling }: RuleViewContext): boolean => {
   if (!isRecord(value)) return false;
   if (
     !hasExactKeys(
@@ -532,8 +560,15 @@ const isRuleView = (value: unknown, areaId: string, subscriptionId: string): boo
       ['ruleId', 'status', 'evidence', 'checks', 'target'],
       ['score', 'band', 'reason', 'trend', 'nextStep', 'visibleCategoriesOnly', 'asOf', 'accessNeeded']
     ) ||
-    (value.asOf !== undefined && !isCanonicalUtcTimestamp(value.asOf)) ||
+    (value.asOf !== undefined &&
+      !(
+        isCanonicalUtcTimestamp(value.asOf) &&
+        Date.parse(value.asOf) <= asOfCeiling &&
+        (value.status === 'rated' || !NOT_RETAINED_REASONS.has(value.reason as string))
+      )) ||
     (value.accessNeeded !== undefined && !isAccessNeeds(value.accessNeeded)) ||
+    // A rated rule needs access only when the refusal left it partial or on retained values.
+    (value.status === 'rated' && value.accessNeeded !== undefined && !partial && value.asOf === undefined) ||
     !isOneOf(RULE_IDS, value.ruleId) ||
     !value.ruleId.startsWith(`${areaId}.`) ||
     !isEvidenceSentence(value.evidence) ||
@@ -568,15 +603,21 @@ const isRuleView = (value: unknown, areaId: string, subscriptionId: string): boo
 const CELL_NOTES = new Set(['partial', 'stale', 'visible-rules-only', 'objectives-unavailable']);
 const isNotes = (value: unknown): boolean =>
   Array.isArray(value) && value.every(note => isOneOf(CELL_NOTES, note)) && isUniqueStrings(value as string[]);
-const isRuleViews = (value: unknown, areaId: string, subscriptionId: string): boolean =>
+const isRuleViews = (value: unknown, context: RuleViewContext): boolean =>
   Array.isArray(value) &&
   value.length <= FEATURE_RATING_LIMITS.rulesPerArea &&
-  value.every(rule => isRuleView(rule, areaId, subscriptionId)) &&
+  value.every(rule => isRuleView(rule, context)) &&
   isUniqueStrings((value as Array<{ ruleId: string }>).map(rule => rule.ruleId));
 
-const isAreaCell = (value: unknown, subscriptionId: string): boolean => {
+const isAreaCell = (value: unknown, subscriptionId: string, asOfCeiling: number): boolean => {
   if (!isRecord(value) || !isOneOf(AREA_IDS, value.areaId)) return false;
   const areaId = value.areaId;
+  const ruleContext: RuleViewContext = {
+    areaId,
+    subscriptionId,
+    partial: Array.isArray(value.notes) && value.notes.includes('partial'),
+    asOfCeiling,
+  };
   if (value.state === 'not-in-plan') return hasExactKeys(value, ['areaId', 'state']);
   const whyItMatters = isDisplayText(value.whyItMatters, FEATURE_RATING_LIMITS.evidenceSentenceChars);
   if (value.state === 'rated') {
@@ -592,7 +633,7 @@ const isAreaCell = (value: unknown, subscriptionId: string): boolean => {
       isEvidenceSentence(value.headlineEvidence) &&
       whyItMatters &&
       (value.mattersMoreForObjectives === undefined || value.mattersMoreForObjectives === true) &&
-      isRuleViews(value.rules, areaId, subscriptionId) &&
+      isRuleViews(value.rules, ruleContext) &&
       (value.rules as unknown[]).length > 0 &&
       isNotes(value.notes) &&
       isActionTarget(value.action, subscriptionId)
@@ -604,7 +645,7 @@ const isAreaCell = (value: unknown, subscriptionId: string): boolean => {
       isOneOf(REASONS, value.reason) &&
       isDisplayText(value.howToRate, FEATURE_RATING_LIMITS.remediationChars) &&
       whyItMatters &&
-      isRuleViews(value.rules, areaId, subscriptionId) &&
+      isRuleViews(value.rules, ruleContext) &&
       isNotes(value.notes) &&
       isActionTarget(value.action, subscriptionId)
     );
@@ -618,7 +659,7 @@ const isDistribution = (value: unknown): value is Record<(typeof DISTRIBUTION_KE
 const distributionTotal = (value: Record<(typeof DISTRIBUTION_KEYS)[number], number>): number =>
   DISTRIBUTION_KEYS.reduce((total, key) => total + value[key], 0);
 
-const isSubscriptionColumn = (value: unknown, areaCount: number): boolean => {
+const isSubscriptionColumn = (value: unknown, areaCount: number, generatedAt: string): boolean => {
   if (!isRecord(value)) return false;
   if (
     !hasExactKeys(value, ['subscriptionId', 'name', 'cloudAccountId', 'objectives', 'summary', 'cells'], ['evaluatedAt']) ||
@@ -639,7 +680,10 @@ const isSubscriptionColumn = (value: unknown, areaCount: number): boolean => {
   ) {
     return false;
   }
-  if (!Array.isArray(value.cells) || value.cells.length > areaCount || !value.cells.every(cell => isAreaCell(cell, subscriptionId))) return false;
+  // Retained values are never newer than the column's evaluation or the response itself.
+  const asOfCeiling = Math.min(Date.parse(generatedAt), value.evaluatedAt === undefined ? Infinity : Date.parse(value.evaluatedAt as string));
+  if (!Array.isArray(value.cells) || value.cells.length > areaCount || !value.cells.every(cell => isAreaCell(cell, subscriptionId, asOfCeiling)))
+    return false;
   const cells = value.cells as Array<{ areaId: string; state: string; band?: string }>;
   if (!isUniqueStrings(cells.map(cell => cell.areaId))) return false;
   const summary = value.summary;
@@ -701,7 +745,8 @@ export const isFeatureRatingsCompanyGridResponse = (value: unknown): value is Fe
   const areaIds = (areas as Array<{ areaId: string }>).map(area => area.areaId);
   if (!isUniqueStrings(areaIds)) return false;
   const subscriptions = value.subscriptions;
-  if (!subscriptions.every(column => isSubscriptionColumn(column, areaIds.length))) return false;
+  const generatedAt = value.generatedAt as string;
+  if (!subscriptions.every(column => isSubscriptionColumn(column, areaIds.length, generatedAt))) return false;
   const columns = subscriptions as Array<{ subscriptionId: string; cells: Array<{ areaId: string }> }>;
   return (
     isUniqueStrings(columns.map(column => column.subscriptionId)) &&

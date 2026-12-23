@@ -405,10 +405,35 @@ for (const [build, api] of builds) {
     assert.equal(api.isFeatureRatingRuleResult({ ...notRated, accessDenied: ['security-posture'] }), true);
     assert.equal(api.isFeatureRatingRuleResult({ ...rated, accessDenied: ['security-posture'] }), false, 'a complete rating carries no refusal');
     assert.equal(api.isFeatureRatingRuleResult({ ...rated, coverage: 'partial', accessDenied: ['security-posture'] }), true);
-    const asOf = '2026-12-13T05:59:36.662Z';
-    assert.equal(api.isFeatureRatingRuleResult({ ...rated, asOf, accessDenied: ['reservations'] }), true);
-    assert.equal(api.isFeatureRatingRuleResult({ ...rated, asOf: 'yesterday' }), false);
-    assert.equal(api.isFeatureRatingDocument({ ...document, results: [{ ...rated, asOf }, notRated] }), true);
+    const asOf = '2026-12-18T05:59:36.662Z';
+    const expiresAt = '2026-12-25T05:59:36.662Z';
+    const retainedResult = { ...rated, asOf, expiresAt, accessDenied: ['reservations'] };
+    assert.equal(api.isFeatureRatingRuleResult(retainedResult), true);
+    assert.equal(api.isFeatureRatingRuleResult({ ...retainedResult, expiresAt: undefined }), false, 'a retained rating expires');
+    assert.equal(api.isFeatureRatingRuleResult({ ...retainedResult, expiresAt: asOf }), false, 'and outlives its values');
+    assert.equal(api.isFeatureRatingRuleResult({ ...retainedResult, asOf: 'yesterday' }), false);
+    assert.equal(api.isFeatureRatingRuleResult({ ...notRated, asOf }), false, 'nothing read, nothing retained');
+    assert.equal(
+      api.isFeatureRatingRuleResult({ ...notRated, coverage: 'complete', reason: 'unsupported', asOf }),
+      false,
+      'unsupported never claims retained values'
+    );
+    assert.equal(api.isFeatureRatingRuleResult({ ...notRated, coverage: 'complete', reason: 'stale', asOf, accessDenied: ['reservations'] }), true);
+    assert.equal(
+      api.isFeatureRatingRuleResult({ ...notRated, coverage: 'complete', reason: 'too-few', accessDenied: ['reservations'] }),
+      false,
+      'a complete read was not refused'
+    );
+    assert.equal(api.isFeatureRatingDocument({ ...document, expiresAt, results: [{ ...rated, asOf, expiresAt }, notRated] }), true);
+    assert.equal(
+      api.isFeatureRatingDocument({
+        ...document,
+        expiresAt: document.evaluatedAt,
+        results: [{ ...rated, asOf, expiresAt: document.evaluatedAt }, notRated],
+      }),
+      false,
+      'a retained rating that has already lapsed'
+    );
     assert.equal(
       api.isFeatureRatingDocument({ ...document, results: [{ ...rated, asOf: '2026-12-23T00:00:00.000Z' }, notRated] }),
       false,
@@ -416,6 +441,11 @@ for (const [build, api] of builds) {
     );
     assert.equal(api.isFeatureRatingHistoryEntry({ ...entry, asOf }), true);
     assert.equal(api.isFeatureRatingHistoryEntry({ ...entry, asOf: '2026-12-23T00:00:00.000Z' }), false);
+    const notRatedHistory = { ...entry, status: 'not-rated', reason: 'unavailable', coverage: 'unavailable' };
+    delete notRatedHistory.score;
+    delete notRatedHistory.band;
+    assert.equal(api.isFeatureRatingHistoryEntry(notRatedHistory), true);
+    assert.equal(api.isFeatureRatingHistoryEntry({ ...notRatedHistory, asOf }), false, 'history agrees with results on retained values');
 
     const need = { source: 'reservations', missing: 'Reservations access', fix: 'Grant the connector the Reservations Reader role.' };
     const withRule = rule => ({
@@ -423,11 +453,70 @@ for (const [build, api] of builds) {
       subscriptions: [{ ...grid.subscriptions[0], cells: [{ ...ratedCell, rules: [rule] }, notRatedCell, { areaId: 'tags', state: 'not-in-plan' }] }],
     });
     assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf, accessNeeded: [need] })), true);
-    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, accessNeeded: [] })), false);
-    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, accessNeeded: [need, need] })), false, 'one entry per source');
-    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, accessNeeded: [{ ...need, source: 'owner' }] })), false);
-    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, accessNeeded: [{ ...need, fix: 'x'.repeat(241) }] })), false);
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf, accessNeeded: [] })), false);
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf, accessNeeded: [need, need] })), false, 'one entry per source');
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf, accessNeeded: [{ ...need, source: 'owner' }] })), false);
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf, accessNeeded: [{ ...need, fix: 'x'.repeat(241) }] })), false);
     assert.equal(api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf: 'Dec 13' })), false);
+    assert.equal(
+      api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, accessNeeded: [need] })),
+      false,
+      'a complete, current rating needs no access'
+    );
+    const partialCell = {
+      ...grid,
+      subscriptions: [
+        {
+          ...grid.subscriptions[0],
+          cells: [
+            { ...ratedCell, notes: ['partial'], rules: [{ ...ruleView, accessNeeded: [need] }] },
+            notRatedCell,
+            { areaId: 'tags', state: 'not-in-plan' },
+          ],
+        },
+      ],
+    };
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(partialCell), true, 'a partial rating can need access');
+    assert.equal(
+      api.isFeatureRatingsCompanyGridResponse(withRule({ ...ruleView, asOf: '2026-12-22T02:00:00.001Z' })),
+      false,
+      'not after the response'
+    );
+    const evaluatedColumn = rule => ({
+      ...grid,
+      subscriptions: [
+        {
+          ...grid.subscriptions[0],
+          evaluatedAt: '2026-12-22T01:05:00.000Z',
+          cells: [{ ...ratedCell, rules: [rule] }, notRatedCell, { areaId: 'tags', state: 'not-in-plan' }],
+        },
+      ],
+    });
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(evaluatedColumn({ ...ruleView, asOf })), true);
+    assert.equal(
+      api.isFeatureRatingsCompanyGridResponse(evaluatedColumn({ ...ruleView, asOf: '2026-12-22T01:05:00.001Z' })),
+      false,
+      'not after the subscription was evaluated'
+    );
+    const notRatedView = {
+      ruleId: 'security.secure-score',
+      status: 'not-rated',
+      reason: 'unsupported',
+      evidence: notRated.evidence,
+      checks: 'Secure Score',
+      target: notRatedCell.action,
+    };
+    const withNotRatedRule = rule => ({
+      ...grid,
+      subscriptions: [{ ...grid.subscriptions[0], cells: [ratedCell, { ...notRatedCell, rules: [rule] }, { areaId: 'tags', state: 'not-in-plan' }] }],
+    });
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(withNotRatedRule(notRatedView)), true);
+    assert.equal(
+      api.isFeatureRatingsCompanyGridResponse(withNotRatedRule({ ...notRatedView, asOf })),
+      false,
+      'unsupported never claims retained values'
+    );
+    assert.equal(api.isFeatureRatingsCompanyGridResponse(withNotRatedRule({ ...notRatedView, reason: 'stale', asOf })), true);
   });
 
   test(`${build}: the company grid response agrees with its cells`, () => {
