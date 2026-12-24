@@ -26,6 +26,8 @@ export class CompanyUser {
   onboardingIntentCreatedAt?: Date | string;
   onboardingIntentExpiresAt?: Date | string;
   customProperties?: CustomPropertyValues;
+  /** Sessions that signed in before this time are refused. Absent when never revoked. */
+  sessionsRevokedAt?: Date | string;
 }
 
 export interface CompanyUserHierarchyLocation {

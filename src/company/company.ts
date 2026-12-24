@@ -120,6 +120,8 @@ export interface UserCompany {
   companyLifecycle?: CompanyLifecycle;
   setupComplete?: boolean;
   azureDelegatedTrialExpiresAt?: Date | string;
+  /** Sessions that signed in before this time are refused. Absent when never revoked. */
+  sessionsRevokedAt?: Date | string;
 }
 
 export type KnownIntegrationProvider = 'jira' | 'halo' | 'connectwise' | 'autotask' | 'azuredevops' | 'github';
