@@ -74,6 +74,13 @@ export type LicensingImplementationEffort = 'low' | 'medium' | 'high' | 'unknown
 
 export type LicensingBooleanOrUnknown = boolean | 'unknown';
 
+/**
+ * Engine-assigned assessment from the feature's ordered table; every resource item has exactly one.
+ * Summary Applied/Opportunity/Review/Ineligible counts follow it. A financial projection that changes
+ * charge availability, positivity or outcome reassigns it. Readers apply the table only to legacy items without it.
+ */
+export type LicensingResourceAssessment = 'applied' | 'opportunity' | 'review' | 'ineligible';
+
 export type LicensingActionRole =
   | 'procurement'
   | 'licensing-administrator'
@@ -112,6 +119,8 @@ export type LicensingReasonCode =
   | 'conflicting-historical-evidence'
   | 'migration-required'
   | 'system-database'
+  /** A shape change left fewer than seven stable days, or no usable licence evidence, at the current shape. */
+  | 'recent-shape-change'
   | 'unknown';
 
 export interface LicensingMoneyAmount {
@@ -274,6 +283,75 @@ export interface LicensingAzureLicenseCharge {
   assumptionCodes?: string[];
   /** Optional Windows usage/cost explanation; SQL and older artifacts may omit it. */
   calculation?: LicensingWindowsLicenseChargeCalculation;
+}
+
+/** Licensable shape stated by a billing row: an exact count, a meter range such as 1-4 vCPU, or ARM size names. */
+export interface LicensingBilledShape {
+  vCpuCount?: number;
+  vCpuRange?: { min: number; max: number };
+  /** Normalized ARM size names, including each name in a combined meter such as D4a v4/D4as v4. */
+  sizeNames?: string[];
+}
+
+/** Current shape that billing rows were compared with, under the product family's core-requirement rules. */
+export interface LicensingComparedShape {
+  vCpuCount: number;
+  sizeName?: string;
+  /** Windows Server keeps the parent size's vCPUs; SQL Server uses the linked VM's active vCPUs. */
+  basis: 'parent-vm-vcpus' | 'active-vcpus';
+}
+
+/**
+ * prior-shape: usage billed at a shape other than the current one.
+ * earlier-matching-shape: current-shape usage before a later prior-shape day (an A, B, A sequence).
+ * transition-day: the last day with prior-shape usage, including its current-shape hours.
+ */
+export type LicensingShapeExclusionCategory = 'prior-shape' | 'earlier-matching-shape' | 'transition-day';
+
+export type LicensingExcludedLicenseCharge =
+  | { availability: 'available'; amount: LicensingMoneyAmount }
+  | {
+      availability: 'unavailable';
+      reason: 'missing-billed-amount' | 'missing-fx-rate' | 'unpriceable-license-component';
+      amount?: never;
+    };
+
+/**
+ * One category of usage removed from the current-state projection. Licence money only: whole
+ * licence-included compute spend is never reported as a licence amount. Omit empty categories.
+ */
+export interface LicensingShapeExclusion {
+  category: LicensingShapeExclusionCategory;
+  /** Inclusive UTC calendar-day labels covered by this category. */
+  window: LicensingObservationWindow & { stableDays: number };
+  /** Shapes stated by the excluded billing rows; empty when a row states none. */
+  billedShapes: LicensingBilledShape[];
+  /** In the resource's billing currency after the same FX evidence as the charge, or unavailable with a reason. */
+  licenseCharge: LicensingExcludedLicenseCharge;
+  provenance: 'billed' | 'retail-estimate' | 'mixed';
+  billedVmHours: LicensingBilledVmHours;
+  sourceIds: [string, ...string[]];
+  /** Bounded matched meter identities when present. */
+  meterIds?: string[];
+}
+
+/**
+ * Evidence of a shape change inside the observation window, on resource economics rather than the charge
+ * so it survives when no current charge can be calculated. Never additional savings, and never part of the
+ * charge calculation, which explains only its parent charge over the effective window.
+ */
+export interface LicensingShapeChangeEvidence {
+  nonAdditive: true;
+  /** The stable window before exclusion. */
+  originalWindow: LicensingObservationWindow & { stableDays: number };
+  /** Window after the last prior-shape day; absent when that day is the last stable day. */
+  effectiveWindow?: LicensingObservationWindow & { stableDays: number };
+  currentShape: LicensingComparedShape;
+  /** Seven stable days at the current shape are required; fewer gives reason 'recent-shape-change'. */
+  minimumStableDays: 7;
+  /** Earliest UTC date the estimate can be repeated: last prior-shape date plus seven days. */
+  reassessAfter: string;
+  exclusions: [LicensingShapeExclusion, ...LicensingShapeExclusion[]];
 }
 
 interface LicensingTargetAzureLicenseChargeBase {
@@ -477,6 +555,8 @@ export interface LicensingResourceEconomics {
   outcome: LicensingEstimateOutcome;
   recommendationSavings?: SavingsPotential;
   unavailableReason?: LicensingReasonCode;
+  /** Optional evidence of a shape change in the observation window; present with or without a current charge. */
+  shapeChange?: LicensingShapeChangeEvidence;
   /** Optional, source-backed scenario after ordered resize/runtime changes. */
   targetState?: LicensingTargetStateScenario;
 }
@@ -577,6 +657,8 @@ export interface LicensingResourceItem {
   entitlementStatus: LicensingEntitlementStatus;
   reasonCodes: LicensingReasonCode[];
   explanations?: string[];
+  /** Engine-assigned assessment; restricted reads keep it after removing financial evidence. Legacy items omit it. */
+  assessment?: LicensingResourceAssessment;
   decision: LicensingDecision;
   evidence: LicensingResourceEvidence;
   /** Existing resource/story profile; use its running evidence without CPU colouring or changing licence economics. */
@@ -608,6 +690,46 @@ export interface LicensingCurrencySummary {
   historicalGrossPotential?: number;
 }
 
+/** Licence quantity and term-bound money for opportunities sharing one pack size and commitment term. */
+export interface LicensingFamilyPackTermTotal {
+  packSizeCores: number;
+  commitmentTermMonths: number;
+  opportunityCount: number;
+  requiredLicenseCores: number;
+  requiredPackCount: number;
+  advertisedFullTermInvestment: number;
+  advertisedNetBenefitOverTerm: number;
+}
+
+/**
+ * Opportunity totals for one product family in one currency. Only Opportunity resources are members.
+ * A subtotal is complete when its coverage count equals opportunityCount; otherwise readers label it partial.
+ * Monthly money sums the members that carry it. Cores, packs, full-term investment and net over term are
+ * combined only when every member shares one pack size and term; otherwise they appear only per pack size
+ * and term. Payback is present only for complete membership with one pack size and term, calculated as
+ * summed full-term investment divided by summed monthly avoidable charge; never an average.
+ * API financial projections rebuild these totals from projected resources or omit them.
+ */
+export interface LicensingFamilyOpportunityTotals {
+  productFamily: Exclude<LicensingProductFamily, 'unknown'>;
+  currency: string;
+  opportunityCount: number;
+  chargeEvidenceResourceCount: number;
+  purchaseScenarioResourceCount: number;
+  licenseRequirementResourceCount: number;
+  potentialAzureLicenseChargeAvoidedMonthly?: number;
+  advertisedMonthlyEquivalent?: number;
+  advertisedNetBenefitMonthlyEquivalent?: number;
+  advertisedFullTermInvestment?: number;
+  advertisedNetBenefitOverTerm?: number;
+  advertisedPaybackMonths?: number;
+  requiredLicenseCores?: number;
+  requiredPackCount?: number;
+  packSizeCores?: number;
+  commitmentTermMonths?: number;
+  byPackSizeAndTerm?: LicensingFamilyPackTermTotal[];
+}
+
 export interface LicensingSummary {
   resourceCount: number;
   appliedCount: number;
@@ -620,7 +742,10 @@ export interface LicensingSummary {
   entitlement: Array<LicensingStatusCount<LicensingEntitlementStatus>>;
   byProductFamily?: Array<{ productFamily: LicensingProductFamily; count: number }>;
   byServiceModel?: Array<{ serviceModel: LicensingServiceModel; count: number }>;
+  /** Compatibility total over every purchase scenario across product families; not a saving headline. */
   currencies: LicensingCurrencySummary[];
+  /** Opportunity-only totals per product family and currency; use these for headlines. Older artifacts omit them. */
+  familyOpportunityTotals?: LicensingFamilyOpportunityTotals[];
 }
 
 export interface LicensingPricingSnapshot {
@@ -651,10 +776,21 @@ export interface LicensingFreshnessInput {
   warning?: string;
 }
 
+/**
+ * Billing freshness with structured exclusions; asOf is the stable-through date. The warning sentence stays for
+ * older readers. Upgraded readers group subscriptions by asOf and excludedDates and drop the matching sentence.
+ */
+export interface LicensingBillingFreshnessInput extends LicensingFreshnessInput {
+  /** UTC dates excluded from the stable window, ascending. */
+  excludedDates?: string[];
+  /** Estimated billing rows excluded from the stable window. */
+  excludedEstimatedRowCount?: number;
+}
+
 export interface LicensingFreshness {
   status: LicensingFreshnessStatus;
   resources: LicensingFreshnessInput;
-  billing: LicensingFreshnessInput;
+  billing: LicensingBillingFreshnessInput;
   historicalBilling?: LicensingFreshnessInput;
   azureRetail: LicensingFreshnessInput;
   publicPricing: LicensingFreshnessInput;

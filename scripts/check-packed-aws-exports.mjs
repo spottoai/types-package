@@ -554,6 +554,12 @@ try {
       join(consumerRoot, `licensing-running-profile.consumer.${extension}`),
       licensingRunningContracts.replace("from '../index'", "from '@spottoai/types-package'")
     );
+  const licensingFamilySeparationContracts = await readFile(join(packageRoot, 'src/azure/licensingFamilySeparation.contracts.spec.ts'), 'utf8');
+  for (const extension of ['ts', 'cts'])
+    await writeFile(
+      join(consumerRoot, `licensing-family-separation.consumer.${extension}`),
+      licensingFamilySeparationContracts.replace("from '../index'", "from '@spottoai/types-package'")
+    );
   await copyFile(
     join(packageRoot, 'tests/fixtures/microsoft365-license-context.consumer.ts.fixture'),
     join(consumerRoot, 'microsoft365-license-context.consumer.ts')
@@ -615,6 +621,8 @@ try {
       'licensing-charge-calculation.consumer.ts',
       'licensing-running-profile.consumer.ts',
       'licensing-running-profile.consumer.cts',
+      'licensing-family-separation.consumer.ts',
+      'licensing-family-separation.consumer.cts',
       'microsoft365-license-context.consumer.ts',
       'savings-unavailable-claims.consumer.ts',
       'resource-state.consumer.ts',

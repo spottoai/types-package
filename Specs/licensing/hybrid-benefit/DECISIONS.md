@@ -9,3 +9,7 @@
 - Keep these declarations free of runtime calculation or validation logic; producer and reader boundary checks remain necessary because TypeScript types cannot establish numeric, source or currency validity at runtime.
 - Attach the existing UtilizationProfile optionally to licensing resources because At a Glance and resource details already share that DTO, its validation and evidence semantics. Do not introduce a licensing-specific profile or wrapper.
 - Keep running-only colouring in the shared presentation because hiding CPU intensity does not require a second data model. Reuse the profile's existing window, provenance, owner, capacity and unknown/intermittent states; they remain separate from licence-bearing billing hours and committed acquisition cost.
+- Publish the engine-assigned assessment on each resource item because restricted reads remove the financial evidence that the assessment table needs; readers recompute only for legacy items.
+- Add opportunity-only family totals beside the unchanged per-currency summary, with coverage counts instead of completeness flags, because the counts already say whether a subtotal is partial and changing the existing array would mislead older readers.
+- Keep shape-change evidence on resource economics, not the charge, because a recent resize leaves no charge to carry it and the charge calculation must explain only its parent.
+- Extend billing freshness through a subtype so `LicensingFreshness.billing` stays assignable from legacy values and other freshness inputs are unchanged.
